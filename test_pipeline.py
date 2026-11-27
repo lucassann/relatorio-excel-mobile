@@ -81,13 +81,19 @@ def main() -> None:
         "pecas_recomendadas": [
             {"codigo": "22305965", "descricao": "Conexão reta 1/2", "qtd": "2"},
         ],
-        "motivo_atendimento": "Manutenção preventiva de 4.000 horas e verificação de vazamento.",
-        "estado_inicial": "Equipamento operando com pequeno gotejamento na válvula termostática.",
-        "diagnostico_aplicado": "Executar preventiva de 4.000h e programar troca das conexões.",
+        "motivo_atendimento": "Manutenção preventiva de 4.000 horas e verificação de vazamento na linha de óleo do compressor.",
+        "estado_inicial": "Equipamento operando com pequeno gotejamento na válvula termostática, sem alarmes ativos no controlador.",
+        "diagnostico_aplicado": (
+            "Executar manutenção preventiva de 4.000 horas conforme manual Ingersoll Rand.\n"
+            "Substituir elemento filtrante de ar, filtro de óleo e elemento separador ar/óleo.\n"
+            "Inspecionar mangueiras e conexões da válvula termostática, realizando reaperto provisório e programando troca das conexões."
+        ),
         "servicos_executados": (
-            "1. Executado bloqueio LOTO e despressurização.\n"
-            "2. Substituídos filtro de ar, filtro de óleo e elemento separador.\n"
-            "3. Realizado reapertamento provisório na válvula termostática e testes em carga."
+            "1. Executado bloqueio LOTO, despressurização total e conferência de energia zero.\n"
+            "2. Substituídos filtro de ar, filtro de óleo, elemento separador e completado nível de Ultra Coolant.\n"
+            "3. Realizado reapertamento provisório nas conexões da válvula termostática com fita veda-rosca de alta temperatura.\n"
+            "4. Limpeza interna da cabine, verificação de amperagem do motor principal e testes em carga/alívio por 30 minutos.\n"
+            "5. Equipamento entregue operando dentro dos parâmetros normais de pressão e temperatura."
         ),
         "horarios": [
             {

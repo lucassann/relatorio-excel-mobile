@@ -501,11 +501,31 @@ def _set_cell_number(sheet_data: etree._Element, ref: str, num: int | float | No
 def _update_textbox3(drawing_bytes: bytes, text: str) -> bytes:
     root = etree.fromstring(drawing_bytes)
     lines = (text or "").splitlines() or [""]
-    sz = "1600" if len(lines) <= 4 and len(text or "") <= 340 else ("1400" if len(lines) <= 7 else "1100")
+    # Estimate wrapped lines at ~95 chars/line and pick font size to fill rows 57..70 cleanly
+    est_lines = sum(max(1, (len(ln) + 94) // 95) for ln in lines)
+    if est_lines <= 6:
+        sz = "1500"
+    elif est_lines <= 10:
+        sz = "1300"
+    elif est_lines <= 14:
+        sz = "1100"
+    elif est_lines <= 18:
+        sz = "950"
+    else:
+        sz = "850"
 
-    for sp in root.findall(f".//{{{XDR_NS}}}sp"):
+    for anchor in root.findall(f"{{{XDR_NS}}}oneCellAnchor"):
+        sp = anchor.find(f"{{{XDR_NS}}}sp")
+        if sp is None:
+            continue
         cnv = sp.find(f".//{{{XDR_NS}}}cNvPr")
         if cnv is not None and "CaixaDeTexto" in cnv.attrib.get("name", ""):
+            ext = anchor.find(f"{{{XDR_NS}}}ext")
+            if ext is not None:
+                ext.set("cy", "3150000")
+            xfrm_ext = sp.find(f".//{{{A_NS}}}xfrm/{{{A_NS}}}ext")
+            if xfrm_ext is not None:
+                xfrm_ext.set("cy", "3150000")
             tx = sp.find(f"{{{XDR_NS}}}txBody")
             if tx is None:
                 continue
@@ -687,25 +707,6 @@ def _apply_fit_to_page(sheet_root: etree._Element, width: int = 1, height: int =
         pm.set("bottom", "0.25")
 
 
-def _wrap_text_lines(text: str, max_chars: int = 110, max_rows: int = 5) -> list[str]:
-    if not text:
-        return []
-    out: list[str] = []
-    for para in text.splitlines():
-        words = para.split(" ")
-        cur = ""
-        for w in words:
-            if len(cur) + len(w) + (1 if cur else 0) <= max_chars:
-                cur = f"{cur} {w}".strip() if cur else w
-            else:
-                if cur:
-                    out.append(cur)
-                cur = w
-        if cur or not para:
-            out.append(cur)
-    return out[:max_rows]
-
-
 def build_filled_xlsm(
     data: dict[str, Any],
     output_xlsm: str | Path,
@@ -837,9 +838,14 @@ def build_filled_xlsm(
     _set_cell_text(sd2, "B39", str(data.get("motivo_atendimento", "") or "").strip())
     _set_cell_text(sd2, "B44", str(data.get("estado_inicial", "") or "").strip())
 
-    diag_lines = _wrap_text_lines(str(data.get("diagnostico_aplicado", "") or "").strip(), max_chars=112, max_rows=5)
-    for idx in range(5):
-        _set_cell_text(sd2, f"B{50 + idx}", diag_lines[idx] if idx < len(diag_lines) else "")
+    # Expand B50:AH50 merge to B50:AH54 so multi-line diagnosis fills the whole box instead of clipping in col B
+    for mc in s2.findall(f".//{{{MAIN_NS}}}mergeCell"):
+        if mc.attrib.get("ref") == "B50:AH50":
+            mc.attrib["ref"] = "B50:AH54"
+            break
+    _set_cell_text(sd2, "B50", str(data.get("diagnostico_aplicado", "") or "").strip())
+    for idx in range(1, 5):
+        _set_cell_text(sd2, f"B{50 + idx}", "")
 
     files["xl/drawings/drawing2.xml"] = _update_textbox3(
         files["xl/drawings/drawing2.xml"],
