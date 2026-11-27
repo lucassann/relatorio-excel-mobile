@@ -617,6 +617,10 @@ async function init() {
   if (!state.assinatura_tecnico && savedTech?.assinatura_tecnico) state.assinatura_tecnico = savedTech.assinatura_tecnico;
 
   $("#gemini-api-key").value = localStorage.getItem(APIKEY_KEY) || "";
+  if (schema.server_has_gemini_key) {
+    $("#gemini-server-status").style.display = "block";
+    $("#gemini-apikey-wrap").style.display = "none";
+  }
   $("#lan-url-text").textContent = schema.lan_url || window.location.origin;
 
   try {

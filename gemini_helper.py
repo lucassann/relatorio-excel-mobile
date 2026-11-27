@@ -248,29 +248,52 @@ def parse_gemini_response(
     return updated, changed
 
 
+FALLBACK_MODELS = [
+    "gemini-3-flash-preview",
+    "gemini-3.8-flash",
+    "gemini-flash-latest",
+    "gemini-3.5-flash",
+]
+
+
 def complete_with_gemini_api(
     data: dict[str, Any],
     api_key: str,
     user_notes: str = "",
-    model: str = "gemini-2.5-flash",
+    model: str = "gemini-3-flash-preview",
     overwrite_existing: bool = False,
 ) -> tuple[dict[str, Any], list[str], str]:
-    """Call Gemini REST API directly to complete missing report fields."""
+    """Call Gemini REST API directly to complete missing report fields (with model fallback)."""
     key = (api_key or "").strip()
     if not key:
         raise ValueError("Informe uma Gemini API Key válida.")
 
     prompt = build_gemini_prompt(data, user_notes=user_notes)
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.2},
     }
-    resp = requests.post(url, params={"key": key}, json=payload, timeout=45)
-    if resp.status_code != 200:
-        raise RuntimeError(f"Erro na API Gemini ({resp.status_code}): {resp.text[:300]}")
 
-    body = resp.json()
+    candidates = [model] + [m for m in FALLBACK_MODELS if m != model]
+    last_err = ""
+    body = None
+    for m in candidates:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent"
+        try:
+            resp = requests.post(url, params={"key": key}, json=payload, timeout=45)
+        except requests.RequestException as exc:
+            last_err = str(exc)
+            continue
+        if resp.status_code == 200:
+            body = resp.json()
+            break
+        last_err = f"{m} ({resp.status_code}): {resp.text[:250]}"
+        if resp.status_code not in (404, 429, 500, 503):
+            raise RuntimeError(f"Erro na API Gemini ({resp.status_code}): {resp.text[:300]}")
+
+    if body is None:
+        raise RuntimeError(f"Não foi possível obter resposta da API Gemini. Último erro: {last_err}")
+
     try:
         text = body["candidates"][0]["content"]["parts"][0]["text"]
     except (KeyError, IndexError, TypeError) as exc:

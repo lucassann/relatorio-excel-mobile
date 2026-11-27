@@ -38,6 +38,21 @@ from gemini_helper import (
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
 DRAFTS_FILE = BASE_DIR / "data" / "drafts.json"
+
+
+def _load_dotenv() -> None:
+    env_file = BASE_DIR / ".env"
+    if not env_file.is_file():
+        return
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+_load_dotenv()
 PORT = int(os.environ.get("PORT", "8765"))
 
 
@@ -113,6 +128,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 "manutencoes": MANUTENCOES,
                 "empty": empty_report_data(use_slam_defaults=True),
                 "lan_url": lan_url,
+                "server_has_gemini_key": bool(os.environ.get("GEMINI_API_KEY")),
             })
 
         if path == "/api/qr":
@@ -157,7 +173,7 @@ class AppHandler(BaseHTTPRequestHandler):
                     body.get("data") or {},
                     api_key=api_key,
                     user_notes=body.get("user_notes", ""),
-                    model=body.get("model") or "gemini-2.5-flash",
+                    model=body.get("model") or os.environ.get("GEMINI_MODEL") or "gemini-3-flash-preview",
                     overwrite_existing=bool(body.get("overwrite_existing", False)),
                 )
                 return self._send_json({"data": updated, "changed": changed, "raw_text": raw_text})
