@@ -1,7 +1,14 @@
 const STORAGE_KEY = "ir_relatorio_atual_v1";
 const CLIENTS_KEY = "ir_relatorio_clientes_v1";
+const EQUIPS_KEY = "ir_relatorio_equipamentos_v1";
 const TECH_KEY = "ir_relatorio_tecnico_v1";
 const APIKEY_KEY = "ir_gemini_apikey_v1";
+
+const CLIENT_FIELDS = ["cliente", "contato", "depto", "email", "tel_comercial", "tel_celular", "endereco", "cnpj"];
+const EQUIP_FIELDS = [
+  "cod_produto", "modelo", "serie", "lubrificante", "vazao_cfm",
+  "pressao", "potencia", "hrs_totais", "manutencao_realizada", "hrs_ano", "hrs_carga",
+];
 
 const TAB_ORDER = ["tab-cliente", "tab-slam", "tab-diag", "tab-horas", "tab-comp", "tab-fim"];
 
@@ -183,7 +190,7 @@ function renderPecas(listKey, selector) {
         <span>Peça #${idx + 1}</span>
         <button type="button" class="btn btn-sm btn-outline" data-del="${idx}">Remover</button>
       </div>
-      <div class="grid-3">
+      <div class="parts-grid">
         <div class="field"><label>Nº Peça</label><input type="text" data-k="codigo" value="${escapeHtml(item.codigo || "")}" placeholder="Código" /></div>
         <div class="field"><label>Descrição</label><input type="text" data-k="descricao" value="${escapeHtml(item.descricao || "")}" placeholder="Descrição" /></div>
         <div class="field"><label>Qtd</label><input type="number" data-k="qtd" value="${escapeHtml(item.qtd || "")}" placeholder="1" /></div>
@@ -542,34 +549,206 @@ async function loadDraftsModal() {
   });
 }
 
+function _normText(v) {
+  return String(v || "").trim().toLowerCase();
+}
+
+function _clientKey(c) {
+  return _normText(c?.cliente);
+}
+
+function _equipKey(eq) {
+  const serie = _normText(eq?.serie);
+  if (serie) return `s:${serie}`;
+  return `m:${_normText(eq?.modelo)}|${_normText(eq?.cod_produto)}|${_normText(eq?.cliente_ref)}`;
+}
+
+function _loadLocalList(key) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(key) || "[]");
+    return Array.isArray(raw) ? raw : [];
+  } catch {
+    return [];
+  }
+}
+
+function _mergeLists(primary, secondary, keyFn, limit) {
+  const seen = new Set();
+  const out = [];
+  for (const item of [...primary, ...secondary]) {
+    if (!item) continue;
+    const k = keyFn(item);
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    out.push(item);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function migrateLegacyClients() {
+  const rawClients = _loadLocalList(CLIENTS_KEY);
+  let equips = _loadLocalList(EQUIPS_KEY);
+  let migrated = false;
+  const cleanClients = rawClients.map((entry) => {
+    const hasEquip = entry.modelo || entry.serie || entry.cod_produto;
+    if (hasEquip) {
+      const eq = { cliente_ref: entry.cliente || "" };
+      EQUIP_FIELDS.forEach((f) => {
+        if (entry[f] !== undefined) eq[f] = entry[f];
+      });
+      const k = _equipKey(eq);
+      if (k && !equips.some((e) => _equipKey(e) === k)) {
+        equips.push(eq);
+        migrated = true;
+      }
+    }
+    const cli = {};
+    CLIENT_FIELDS.forEach((f) => (cli[f] = entry[f] || ""));
+    return cli;
+  });
+  if (migrated) {
+    localStorage.setItem(CLIENTS_KEY, JSON.stringify(cleanClients));
+    localStorage.setItem(EQUIPS_KEY, JSON.stringify(equips));
+  }
+}
+
+async function syncCatalogWithServer() {
+  migrateLegacyClients();
+  const localClients = _loadLocalList(CLIENTS_KEY);
+  const localEquips = _loadLocalList(EQUIPS_KEY);
+  try {
+    const res = await fetch("/api/catalog");
+    if (!res.ok) return;
+    const srv = await res.json();
+    const mergedClients = _mergeLists(localClients, srv.clients || [], _clientKey, 200);
+    const mergedEquips = _mergeLists(localEquips, srv.equipments || [], _equipKey, 300);
+    localStorage.setItem(CLIENTS_KEY, JSON.stringify(mergedClients));
+    localStorage.setItem(EQUIPS_KEY, JSON.stringify(mergedEquips));
+    if (
+      mergedClients.length !== (srv.clients || []).length ||
+      mergedEquips.length !== (srv.equipments || []).length
+    ) {
+      await apiPost("/api/catalog", { clients: mergedClients, equipments: mergedEquips });
+    }
+  } catch (e) {
+    console.warn("Catálogo offline (usando localStorage):", e);
+  }
+}
+
+function persistCatalog(clients, equipments) {
+  const payload = {};
+  if (clients) {
+    localStorage.setItem(CLIENTS_KEY, JSON.stringify(clients));
+    payload.clients = clients;
+  }
+  if (equipments) {
+    localStorage.setItem(EQUIPS_KEY, JSON.stringify(equipments));
+    payload.equipments = equipments;
+  }
+  apiPost("/api/catalog", payload).catch(() => {});
+}
+
 function renderClientesModal() {
-  const list = JSON.parse(localStorage.getItem(CLIENTS_KEY) || "[]");
+  const list = _loadLocalList(CLIENTS_KEY);
+  const equips = _loadLocalList(EQUIPS_KEY);
+  const q = _normText($("#search-clientes")?.value);
+  const filtered = list
+    .map((c, idx) => ({ c, idx }))
+    .filter(({ c }) => {
+      if (!q) return true;
+      return [c.cliente, c.contato, c.cnpj, c.endereco].some((v) => _normText(v).includes(q));
+    });
+
   const root = $("#clientes-list");
-  root.innerHTML = list.length ? "" : '<p class="hint">Nenhum cliente salvo ainda. Preencha os dados e toque em "💾 Salvar cliente".</p>';
-  list.forEach((c, idx) => {
+  if (!list.length) {
+    root.innerHTML = '<p class="hint">Nenhum cliente salvo ainda. Preencha os dados do cliente e toque em "💾 Salvar".</p>';
+    return;
+  }
+  root.innerHTML = filtered.length ? "" : '<p class="hint">Nenhum cliente encontrado para essa busca.</p>';
+  filtered.forEach(({ c, idx }) => {
+    const eqCount = equips.filter((e) => _normText(e.cliente_ref) && _normText(e.cliente_ref) === _normText(c.cliente)).length;
     const row = document.createElement("div");
     row.className = "item-row";
     row.innerHTML = `
       <div class="item-row-head">
-        <span>${escapeHtml(c.cliente || "Sem nome")}</span>
+        <span>${escapeHtml(c.cliente || "Sem nome")}${eqCount ? `<span class="badge-tag">${eqCount} equip.</span>` : ""}</span>
         <div style="display:flex;gap:6px;">
           <button type="button" class="btn btn-sm btn-accent" data-use="${idx}">Usar</button>
           <button type="button" class="btn btn-sm btn-outline" data-del="${idx}">🗑️</button>
         </div>
       </div>
-      <div class="hint" style="margin:0;">${escapeHtml(c.modelo || "")} • ${escapeHtml(c.contato || "")}</div>
+      <div class="hint" style="margin:0;">${escapeHtml([c.contato, c.cnpj, c.endereco].filter(Boolean).join(" • ") || "Sem detalhes extras")}</div>
     `;
     $("[data-use]", row).addEventListener("click", () => {
-      Object.assign(state, c);
+      CLIENT_FIELDS.forEach((f) => (state[f] = c[f] || ""));
       saveLocal();
       syncFieldsToUI();
       closeModal("modal-clientes");
-      showToast("Dados do cliente carregados!");
+      showToast(eqCount ? `Cliente carregado! (${eqCount} equip. salvo(s) para ele)` : "Dados do cliente carregados!");
     });
     $("[data-del]", row).addEventListener("click", () => {
       list.splice(idx, 1);
-      localStorage.setItem(CLIENTS_KEY, JSON.stringify(list));
+      persistCatalog(list, null);
       renderClientesModal();
+    });
+    root.appendChild(row);
+  });
+}
+
+function renderEquipamentosModal() {
+  const list = _loadLocalList(EQUIPS_KEY);
+  const curClient = _normText(state?.cliente);
+  const q = _normText($("#search-equipamentos")?.value);
+
+  const items = list
+    .map((eq, idx) => ({ eq, idx, matchClient: Boolean(curClient && _normText(eq.cliente_ref) === curClient) }))
+    .filter(({ eq }) => {
+      if (!q) return true;
+      return [eq.modelo, eq.serie, eq.cod_produto, eq.cliente_ref, eq.potencia].some((v) => _normText(v).includes(q));
+    })
+    .sort((a, b) => Number(b.matchClient) - Number(a.matchClient));
+
+  const root = $("#equipamentos-list");
+  if (!list.length) {
+    root.innerHTML = '<p class="hint">Nenhum equipamento salvo ainda. Preencha os dados do equipamento e toque em "💾 Salvar".</p>';
+    return;
+  }
+  root.innerHTML = items.length ? "" : '<p class="hint">Nenhum equipamento encontrado para essa busca.</p>';
+  items.forEach(({ eq, idx, matchClient }) => {
+    const title = [eq.modelo || "Sem modelo", eq.serie ? `Série: ${eq.serie}` : ""].filter(Boolean).join(" • ");
+    const details = [
+      eq.cliente_ref ? `Cliente: ${eq.cliente_ref}` : "",
+      eq.cod_produto ? `Cód: ${eq.cod_produto}` : "",
+      eq.potencia,
+      eq.pressao ? `${eq.pressao} bar` : "",
+      eq.lubrificante,
+    ].filter(Boolean).join(" • ");
+    const row = document.createElement("div");
+    row.className = "item-row";
+    row.innerHTML = `
+      <div class="item-row-head">
+        <span>${escapeHtml(title)}${matchClient ? '<span class="badge-tag">Deste cliente</span>' : ""}</span>
+        <div style="display:flex;gap:6px;">
+          <button type="button" class="btn btn-sm btn-accent" data-use="${idx}">Usar</button>
+          <button type="button" class="btn btn-sm btn-outline" data-del="${idx}">🗑️</button>
+        </div>
+      </div>
+      <div class="hint" style="margin:0;">${escapeHtml(details || "Sem especificações")}</div>
+    `;
+    $("[data-use]", row).addEventListener("click", () => {
+      EQUIP_FIELDS.forEach((f) => {
+        if (eq[f] !== undefined) state[f] = eq[f];
+      });
+      saveLocal();
+      syncFieldsToUI();
+      closeModal("modal-equipamentos");
+      showToast("Dados do equipamento carregados!");
+    });
+    $("[data-del]", row).addEventListener("click", () => {
+      list.splice(idx, 1);
+      persistCatalog(null, list);
+      renderEquipamentosModal();
     });
     root.appendChild(row);
   });
@@ -747,19 +926,42 @@ async function init() {
     openModal("modal-menu");
   });
   $("#btn-clientes-salvos").addEventListener("click", () => {
+    if ($("#search-clientes")) $("#search-clientes").value = "";
     renderClientesModal();
     openModal("modal-clientes");
   });
+  $("#search-clientes")?.addEventListener("input", renderClientesModal);
 
   $("#btn-save-client").addEventListener("click", () => {
-    if (!state.cliente) return showToast("Digite o nome do cliente primeiro.");
-    const fields = ["cliente", "contato", "depto", "email", "tel_comercial", "tel_celular", "endereco", "cnpj", "cod_produto", "modelo", "serie", "lubrificante", "vazao_cfm", "pressao", "potencia"];
+    if (!state.cliente || !state.cliente.trim()) return showToast("Digite o nome do cliente primeiro.");
     const entry = {};
-    fields.forEach((f) => (entry[f] = state[f] || ""));
-    const list = JSON.parse(localStorage.getItem(CLIENTS_KEY) || "[]").filter((x) => x.cliente !== entry.cliente);
+    CLIENT_FIELDS.forEach((f) => (entry[f] = (state[f] || "").trim()));
+    const list = _loadLocalList(CLIENTS_KEY).filter((x) => _clientKey(x) !== _clientKey(entry));
     list.unshift(entry);
-    localStorage.setItem(CLIENTS_KEY, JSON.stringify(list.slice(0, 30)));
-    showToast("Cliente e equipamento salvos!");
+    const trimmed = list.slice(0, 200);
+    persistCatalog(trimmed, null);
+    showToast("Cliente salvo!");
+  });
+
+  $("#btn-equipamentos-salvos").addEventListener("click", () => {
+    if ($("#search-equipamentos")) $("#search-equipamentos").value = "";
+    renderEquipamentosModal();
+    openModal("modal-equipamentos");
+  });
+  $("#search-equipamentos")?.addEventListener("input", renderEquipamentosModal);
+
+  $("#btn-save-equip").addEventListener("click", () => {
+    if (!state.modelo?.trim() && !state.serie?.trim() && !state.cod_produto?.trim()) {
+      return showToast("Digite ao menos o Modelo, Série ou Cód. Produto do equipamento.");
+    }
+    const entry = { cliente_ref: (state.cliente || "").trim() };
+    EQUIP_FIELDS.forEach((f) => (entry[f] = (state[f] || "").trim()));
+    const key = _equipKey(entry);
+    const list = _loadLocalList(EQUIPS_KEY).filter((x) => _equipKey(x) !== key);
+    list.unshift(entry);
+    const trimmed = list.slice(0, 300);
+    persistCatalog(null, trimmed);
+    showToast(entry.cliente_ref ? `Equipamento salvo para ${entry.cliente_ref}!` : "Equipamento salvo!");
   });
 
   // Gemini actions
@@ -882,6 +1084,7 @@ async function init() {
 
   syncFieldsToUI();
   updateBottomButtons();
+  syncCatalogWithServer();
 }
 
 init();

@@ -39,7 +39,6 @@
       <div class="card">
         <div class="card-title">
           <span>Dados da Atividade</span>
-          <button type="button" class="btn btn-sm btn-outline" id="btn-clientes-salvos">📂 Clientes salvos</button>
         </div>
         <div class="grid-3">
           <div class="field">
@@ -74,7 +73,10 @@
       <div class="card">
         <div class="card-title">
           <span>Cliente</span>
-          <button type="button" class="btn btn-sm btn-outline" id="btn-save-client">💾 Salvar cliente</button>
+          <div class="card-title-actions">
+            <button type="button" class="btn btn-sm btn-outline" id="btn-clientes-salvos">📂 Clientes</button>
+            <button type="button" class="btn btn-sm btn-outline" id="btn-save-client">💾 Salvar</button>
+          </div>
         </div>
         <div class="field">
           <label>Nome do Cliente / Razão Social</label>
@@ -115,7 +117,13 @@
       </div>
 
       <div class="card">
-        <h3 class="card-title">Equipamento</h3>
+        <div class="card-title">
+          <span>Equipamento</span>
+          <div class="card-title-actions">
+            <button type="button" class="btn btn-sm btn-outline" id="btn-equipamentos-salvos">📂 Equipamentos</button>
+            <button type="button" class="btn btn-sm btn-outline" id="btn-save-equip">💾 Salvar</button>
+          </div>
+        </div>
         <div class="grid-3">
           <div class="field">
             <label>Cód. Produto</label>
@@ -448,7 +456,24 @@
         <span>Clientes Salvos</span>
         <button type="button" class="btn btn-sm btn-outline" data-close="modal-clientes">Fechar</button>
       </div>
+      <div class="field">
+        <input type="text" id="search-clientes" placeholder="🔍 Buscar cliente por nome, CNPJ ou cidade..." />
+      </div>
       <div id="clientes-list"></div>
+    </div>
+  </div>
+
+  <!-- MODAL EQUIPAMENTOS SALVOS -->
+  <div class="modal-backdrop" id="modal-equipamentos">
+    <div class="modal">
+      <div class="card-title">
+        <span>Equipamentos Salvos</span>
+        <button type="button" class="btn btn-sm btn-outline" data-close="modal-equipamentos">Fechar</button>
+      </div>
+      <div class="field">
+        <input type="text" id="search-equipamentos" placeholder="🔍 Buscar por modelo, série, código ou cliente..." />
+      </div>
+      <div id="equipamentos-list"></div>
     </div>
   </div>
 

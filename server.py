@@ -38,6 +38,7 @@ from gemini_helper import (
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
 DRAFTS_FILE = BASE_DIR / "data" / "drafts.json"
+CATALOG_FILE = BASE_DIR / "data" / "catalog.json"
 
 
 def _load_dotenv() -> None:
@@ -79,6 +80,27 @@ def load_drafts() -> list[dict]:
 def save_drafts(drafts: list[dict]) -> None:
     DRAFTS_FILE.parent.mkdir(parents=True, exist_ok=True)
     DRAFTS_FILE.write_text(json.dumps(drafts, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def load_catalog() -> dict[str, list[dict]]:
+    if not CATALOG_FILE.exists():
+        return {"clients": [], "equipments": []}
+    try:
+        raw = json.loads(CATALOG_FILE.read_text(encoding="utf-8"))
+        clients = raw.get("clients") if isinstance(raw.get("clients"), list) else []
+        equipments = raw.get("equipments") if isinstance(raw.get("equipments"), list) else []
+        return {"clients": clients, "equipments": equipments}
+    except Exception:
+        return {"clients": [], "equipments": []}
+
+
+def save_catalog(catalog: dict[str, list[dict]]) -> None:
+    CATALOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "clients": catalog.get("clients") or [],
+        "equipments": catalog.get("equipments") or [],
+    }
+    CATALOG_FILE.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 class AppHandler(BaseHTTPRequestHandler):
@@ -144,6 +166,9 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/drafts":
             return self._send_json({"drafts": load_drafts()})
 
+        if path == "/api/catalog":
+            return self._send_json(load_catalog())
+
         return self._send_bytes(b"Not found", "text/plain", HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:
@@ -189,6 +214,15 @@ class AppHandler(BaseHTTPRequestHandler):
                 drafts.insert(0, entry)
                 save_drafts(drafts[:30])
                 return self._send_json({"ok": True, "id": entry["id"]})
+
+            if path == "/api/catalog":
+                current = load_catalog()
+                if isinstance(body.get("clients"), list):
+                    current["clients"] = body["clients"][:200]
+                if isinstance(body.get("equipments"), list):
+                    current["equipments"] = body["equipments"][:300]
+                save_catalog(current)
+                return self._send_json({"ok": True, **current})
 
             if path == "/api/export/pdf":
                 data = body.get("data") or {}

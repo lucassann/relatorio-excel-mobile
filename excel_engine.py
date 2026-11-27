@@ -707,6 +707,58 @@ def _apply_fit_to_page(sheet_root: etree._Element, width: int = 1, height: int =
         pm.set("bottom", "0.25")
 
 
+def _fix_parts_table_formatting(s2: etree._Element, styles_root: etree._Element) -> None:
+    """Ensure all 15 rows (21..35) of Peças Aplicadas/Recomendadas are merged and shrink-to-fit."""
+    mcs = s2.find(f"{{{MAIN_NS}}}mergeCells")
+    if mcs is None:
+        mcs = etree.SubElement(s2, f"{{{MAIN_NS}}}mergeCells")
+    existing = {mc.attrib.get("ref", "") for mc in mcs.findall(f"{{{MAIN_NS}}}mergeCell")}
+    for r in range(21, 36):
+        for ref in (f"A{r}:C{r}", f"D{r}:P{r}", f"T{r}:V{r}", f"W{r}:AH{r}"):
+            if ref not in existing:
+                etree.SubElement(mcs, f"{{{MAIN_NS}}}mergeCell", ref=ref)
+                existing.add(ref)
+    mcs.set("count", str(len(mcs.findall(f"{{{MAIN_NS}}}mergeCell"))))
+
+    xfs = styles_root.find(f"{{{MAIN_NS}}}cellXfs")
+    if xfs is None:
+        return
+    sd2 = s2.find(f"{{{MAIN_NS}}}sheetData")
+    if sd2 is None:
+        return
+
+    xf_list = xfs.findall(f"{{{MAIN_NS}}}xf")
+    cloned_cache: dict[tuple[str, bool], str] = {}
+
+    def _get_shrink_style(style_id: str | None, force_center: bool) -> str:
+        key = (style_id or "0", force_center)
+        if key in cloned_cache:
+            return cloned_cache[key]
+        idx = int(style_id) if (style_id and style_id.isdigit()) else 0
+        if idx < 0 or idx >= len(xf_list):
+            idx = 0
+        xf = copy.deepcopy(xf_list[idx])
+        al = xf.find(f"{{{MAIN_NS}}}alignment")
+        if al is None:
+            al = etree.SubElement(xf, f"{{{MAIN_NS}}}alignment")
+        al.set("shrinkToFit", "1")
+        al.set("vertical", al.attrib.get("vertical", "center"))
+        if force_center:
+            al.set("horizontal", "center")
+        xf.set("applyAlignment", "1")
+        xfs.append(xf)
+        new_id = str(len(xfs) - 1)
+        cloned_cache[key] = new_id
+        return new_id
+
+    for r in range(21, 36):
+        for col, force_center in [("A", False), ("D", False), ("T", True), ("W", True)]:
+            cell = _find_or_create_cell(sd2, f"{col}{r}")
+            cell.set("s", _get_shrink_style(cell.attrib.get("s"), force_center))
+
+    xfs.set("count", str(len(xfs)))
+
+
 def build_filled_xlsm(
     data: dict[str, Any],
     output_xlsm: str | Path,
@@ -723,6 +775,8 @@ def build_filled_xlsm(
     s1 = etree.fromstring(files["xl/worksheets/sheet1.xml"])
     s2 = etree.fromstring(files["xl/worksheets/sheet2.xml"])
     s3 = etree.fromstring(files["xl/worksheets/sheet3.xml"])
+    styles_root = etree.fromstring(files["xl/styles.xml"])
+    _fix_parts_table_formatting(s2, styles_root)
     sd1 = s1.find(f"{{{MAIN_NS}}}sheetData")
     sd2 = s2.find(f"{{{MAIN_NS}}}sheetData")
     sd3 = s3.find(f"{{{MAIN_NS}}}sheetData")
@@ -1140,6 +1194,7 @@ def build_filled_xlsm(
     files["xl/worksheets/sheet1.xml"] = etree.tostring(s1, xml_declaration=True, encoding="UTF-8", standalone="yes")
     files["xl/worksheets/sheet2.xml"] = etree.tostring(s2, xml_declaration=True, encoding="UTF-8", standalone="yes")
     files["xl/worksheets/sheet3.xml"] = etree.tostring(s3, xml_declaration=True, encoding="UTF-8", standalone="yes")
+    files["xl/styles.xml"] = etree.tostring(styles_root, xml_declaration=True, encoding="UTF-8", standalone="yes")
 
     with zipfile.ZipFile(output_xlsm, "w", zipfile.ZIP_DEFLATED) as zout:
         for name, content in files.items():
