@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#b91c1c" />
+  <title>Relatório Técnico IR — Preenchimento Fácil</title>
+  <link rel="manifest" href="/static/manifest.json" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-title">
+      <strong>Relatório Técnico IR</strong>
+      <span id="status-sub">3 Abas: SLAM • REL. • COMP. REL.</span>
+    </div>
+    <div class="topbar-actions">
+      <span id="missing-badge" class="pill-badge">0 pendentes</span>
+      <button type="button" class="btn btn-sm btn-accent" id="btn-open-gemini">✨ Gemini</button>
+      <button type="button" class="btn btn-sm btn-ghost" id="btn-open-menu">☰</button>
+    </div>
+  </header>
+
+  <nav class="tabs-scroll" id="step-tabs">
+    <button type="button" class="tab-btn active" data-tab="tab-cliente">1. Cliente / Equip.</button>
+    <button type="button" class="tab-btn" data-tab="tab-slam">2. SLAM TOOL</button>
+    <button type="button" class="tab-btn" data-tab="tab-diag">3. Diagnóstico & Peças</button>
+    <button type="button" class="tab-btn" data-tab="tab-horas">4. Horários & Desp.</button>
+    <button type="button" class="tab-btn" data-tab="tab-comp">5. Conclusão & Fotos</button>
+    <button type="button" class="tab-btn" data-tab="tab-fim">6. Assinar & PDF</button>
+  </nav>
+
+  <main class="container">
+    <!-- TAB 1: CLIENTE E EQUIPAMENTO -->
+    <section class="panel active" id="tab-cliente">
+      <div class="card">
+        <div class="card-title">
+          <span>Dados da Atividade</span>
+          <button type="button" class="btn btn-sm btn-outline" id="btn-clientes-salvos">📂 Clientes salvos</button>
+        </div>
+        <div class="grid-3">
+          <div class="field">
+            <label>Nº da Atividade (OS/SA)</label>
+            <input type="text" data-field="numero_atividade" placeholder="Ex: SA 50421" />
+          </div>
+          <div class="field">
+            <label>Data</label>
+            <input type="date" data-field="data" />
+          </div>
+          <div class="field">
+            <label>Número da Visita</label>
+            <input type="text" data-field="numero_visita" placeholder="Ex: 1" />
+          </div>
+        </div>
+        <div class="grid-3">
+          <div class="field">
+            <label>Tipo de Serviço</label>
+            <input type="text" data-field="tipo_servico" placeholder="Ex: Preventiva / Corretiva" />
+          </div>
+          <div class="field">
+            <label>Tipo de Cobrança</label>
+            <input type="text" data-field="tipo_cobranca" placeholder="Ex: Contrato / Faturado" />
+          </div>
+          <div class="field">
+            <label>Prioridade</label>
+            <input type="text" data-field="prioridade" placeholder="Ex: Normal / Urgente" />
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Cliente</span>
+          <button type="button" class="btn btn-sm btn-outline" id="btn-save-client">💾 Salvar cliente</button>
+        </div>
+        <div class="field">
+          <label>Nome do Cliente / Razão Social</label>
+          <input type="text" data-field="cliente" placeholder="Ex: F.T.M Mecânica de Precisão LTDA" />
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label>Contato</label>
+            <input type="text" data-field="contato" placeholder="Nome do contato" />
+          </div>
+          <div class="field">
+            <label>Departamento</label>
+            <input type="text" data-field="depto" placeholder="Ex: Manutenção" />
+          </div>
+        </div>
+        <div class="field">
+          <label>E-mail</label>
+          <input type="email" data-field="email" placeholder="email@empresa.com.br" />
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label>Tel. Comercial</label>
+            <input type="tel" data-field="tel_comercial" placeholder="(11) 0000-0000" />
+          </div>
+          <div class="field">
+            <label>Tel. Celular</label>
+            <input type="tel" data-field="tel_celular" placeholder="(11) 90000-0000" />
+          </div>
+        </div>
+        <div class="field">
+          <label>Endereço</label>
+          <input type="text" data-field="endereco" placeholder="Rua, número, bairro, cidade" />
+        </div>
+        <div class="field">
+          <label>CNPJ</label>
+          <input type="text" data-field="cnpj" placeholder="00.000.000/0001-00" />
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">Equipamento</h3>
+        <div class="grid-3">
+          <div class="field">
+            <label>Cód. Produto</label>
+            <input type="text" data-field="cod_produto" placeholder="Código" />
+          </div>
+          <div class="field">
+            <label>Modelo</label>
+            <input type="text" data-field="modelo" placeholder="Ex: UP6-10-125" />
+          </div>
+          <div class="field">
+            <label>Nº de Série</label>
+            <input type="text" data-field="serie" placeholder="Ex: BO51510081" />
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label>Lubrificante</label>
+            <select id="sel-lubrificante"></select>
+          </div>
+          <div class="field" id="wrap-lub-outro" style="display:none;">
+            <label>Especificar Lubrificante</label>
+            <input type="text" id="inp-lub-outro" placeholder="Digite o lubrificante" />
+          </div>
+          <div class="field">
+            <label>Manutenção Realizada</label>
+            <select data-field="manutencao_realizada" id="sel-manutencao"></select>
+          </div>
+        </div>
+        <div class="grid-3">
+          <div class="field">
+            <label>Vazão CFM</label>
+            <input type="text" data-field="vazao_cfm" placeholder="Ex: 38 CFM" />
+          </div>
+          <div class="field">
+            <label>Pressão</label>
+            <input type="text" data-field="pressao" placeholder="Ex: 7.5" />
+          </div>
+          <div class="field">
+            <label>Potência</label>
+            <input type="text" data-field="potencia" placeholder="Ex: 10 HP" />
+          </div>
+        </div>
+        <div class="grid-3">
+          <div class="field">
+            <label>Hrs Totais</label>
+            <input type="text" data-field="hrs_totais" placeholder="Ex: 9023" />
+          </div>
+          <div class="field">
+            <label>Hrs / Ano</label>
+            <input type="text" data-field="hrs_ano" placeholder="Ex: 4000" />
+          </div>
+          <div class="field">
+            <label>Hrs Carga</label>
+            <input type="text" data-field="hrs_carga" placeholder="Ex: 6500" />
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: SLAM TOOL -->
+    <section class="panel" id="tab-slam">
+      <div class="card">
+        <div class="card-title">
+          <span>SLAM TOOL - Segurança</span>
+          <button type="button" class="btn btn-sm btn-success" id="btn-slam-padrao">⚡ Padrão seguro</button>
+        </div>
+        <p class="hint">O Cliente, Data, Técnico e Nº da Atividade são preenchidos automaticamente da aba anterior.</p>
+        <div class="field">
+          <label>5.4 Padrão LOTO utilizado</label>
+          <div class="seg-group" style="grid-template-columns: 1fr 1fr;">
+            <button type="button" class="seg-btn" data-loto="ingersoll">Ingersoll Rand</button>
+            <button type="button" class="seg-btn" data-loto="cliente">Cliente equivalente IR</button>
+          </div>
+        </div>
+        <div class="field">
+          <label>Observações iniciais (SLAM)</label>
+          <textarea data-field="slam_observacoes" placeholder="Observações de segurança (opcional)"></textarea>
+        </div>
+      </div>
+
+      <div id="slam-sections-container"></div>
+    </section>
+
+    <!-- TAB 3: DIAGNÓSTICO & PEÇAS -->
+    <section class="panel" id="tab-diag">
+      <div class="card">
+        <div class="card-title">
+          <span>Diagnóstico Técnico (Aba REL.)</span>
+          <button type="button" class="btn btn-sm btn-accent" id="btn-gemini-diag">✨ Completar com Gemini</button>
+        </div>
+        <p class="hint">Dica: no celular, toque no campo e use o 🎙️ microfone do teclado para ditar rápido; depois o Gemini organiza o texto!</p>
+
+        <div class="field">
+          <label>Motivo do atendimento solicitado pelo cliente</label>
+          <textarea data-field="motivo_atendimento" placeholder="Ex: Verificar vazamento de óleo / Manutenção preventiva de 4000h..."></textarea>
+        </div>
+
+        <div class="field">
+          <label>Estado da máquina no início do atendimento (alarmes e defeitos)</label>
+          <textarea data-field="estado_inicial" placeholder="Ex: Equipamento operando com vazamento nas conexões..."></textarea>
+        </div>
+
+        <div class="field">
+          <label>Diagnóstico a ser aplicado</label>
+          <textarea data-field="diagnostico_aplicado" placeholder="Ex: Substituir conexões das mangueiras de óleo..."></textarea>
+        </div>
+
+        <div class="field">
+          <label>Descrição dos serviços executados</label>
+          <textarea data-field="servicos_executados" style="min-height: 130px;" placeholder="Descreva passo a passo o que foi feito na máquina..."></textarea>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Peças Aplicadas</span>
+          <button type="button" class="btn btn-sm btn-outline" id="btn-add-peca-apl">+ Adicionar</button>
+        </div>
+        <div id="pecas-aplicadas-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Peças Recomendadas (Retorno)</span>
+          <button type="button" class="btn btn-sm btn-outline" id="btn-add-peca-rec">+ Adicionar</button>
+        </div>
+        <div class="field">
+          <label>Horas estimadas para serviço (Retorno)</label>
+          <input type="text" data-field="horas_estimadas_retorno" placeholder="Ex: 10" />
+        </div>
+        <div id="pecas-recomendadas-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: HORÁRIOS, KM E DESPESAS -->
+    <section class="panel" id="tab-horas">
+      <div class="card">
+        <div class="card-title">
+          <span>Horários & Quilometragem (até 7 dias)</span>
+          <button type="button" class="btn btn-sm btn-outline" id="btn-add-dia">+ Dia</button>
+        </div>
+        <div id="horarios-list"></div>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">Despesas (R$)</h3>
+        <div class="grid-3">
+          <div class="field"><label>Passagem Aérea</label><input type="number" step="0.01" data-desp="passagem_aerea" placeholder="0,00" /></div>
+          <div class="field"><label>Hotel</label><input type="number" step="0.01" data-desp="hotel" placeholder="0,00" /></div>
+          <div class="field"><label>Aluguel</label><input type="number" step="0.01" data-desp="aluguel" placeholder="0,00" /></div>
+          <div class="field"><label>Táxi</label><input type="number" step="0.01" data-desp="taxi" placeholder="0,00" /></div>
+          <div class="field"><label>Refeição</label><input type="number" step="0.01" data-desp="refeicao" placeholder="0,00" /></div>
+          <div class="field"><label>Pedágio</label><input type="number" step="0.01" data-desp="pedagio" placeholder="0,00" /></div>
+        </div>
+        <label style="font-size:12px;font-weight:600;color:#475569;display:block;margin:6px 0;">Outras despesas</label>
+        <div id="outros-desp-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Liberações (até 3)</span>
+          <button type="button" class="btn btn-sm btn-outline" id="btn-add-lib">+ Liberação</button>
+        </div>
+        <div id="liberacoes-list"></div>
+      </div>
+    </section>
+
+    <!-- TAB 5: CONCLUSÃO & FOTOS (COMP. REL.) -->
+    <section class="panel" id="tab-comp">
+      <div class="card">
+        <div class="card-title">
+          <span>Conclusão (Aba COMP. REL.)</span>
+          <button type="button" class="btn btn-sm btn-accent" id="btn-gemini-comp">✨ Completar com Gemini</button>
+        </div>
+        <div class="field">
+          <label>Informar o estado final da máquina após o atendimento</label>
+          <textarea data-field="estado_final" placeholder="Ex: Equipamento ficou funcionando normalmente após os testes..."></textarea>
+        </div>
+        <div class="field">
+          <label>Informar se haverá novo atendimento e especificar os serviços a serem executados</label>
+          <textarea data-field="novo_atendimento" placeholder="Ex: Não haverá novo atendimento / Sim, retornar para troca das conexões..."></textarea>
+        </div>
+        <div class="field">
+          <label>Informar se há necessidade de enviar a máquina para a oficina</label>
+          <div class="chips">
+            <button type="button" class="chip" data-oficina="Não há necessidade de enviar a máquina para a oficina.">Não enviar</button>
+            <button type="button" class="chip" data-oficina="Sim, necessário enviar a máquina para a oficina.">Sim, enviar</button>
+          </div>
+          <input type="text" data-field="enviar_oficina" placeholder="Não / Sim e motivo..." />
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">Relatório Fotográfico (até 6 fotos)</h3>
+        <p class="hint">Toque para tirar foto com a câmera do celular ou escolher da galeria.</p>
+        <div class="photo-grid" id="fotos-grid"></div>
+      </div>
+    </section>
+
+    <!-- TAB 6: ASSINATURAS, GEMINI & PDF -->
+    <section class="panel" id="tab-fim">
+      <div class="card">
+        <h3 class="card-title">Assinatura do Cliente</h3>
+        <div class="field">
+          <label>Nome do Cliente / Responsável</label>
+          <input type="text" data-field="nome_cliente" placeholder="Nome legível de quem assina" />
+        </div>
+        <div class="sig-wrap">
+          <canvas id="sig-cliente" class="sig-canvas"></canvas>
+        </div>
+        <div style="margin-top:8px;display:flex;gap:8px;">
+          <button type="button" class="btn btn-sm btn-outline" id="btn-clear-sig-cli">Limpar assinatura</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Assinatura do Técnico</span>
+          <button type="button" class="btn btn-sm btn-outline" id="btn-save-tec">⭐ Salvar meu nome/assinatura</button>
+        </div>
+        <div class="field">
+          <label>Nome Técnico de Serviço (usado nas 3 abas)</label>
+          <input type="text" data-field="nome_tecnico" placeholder="Seu nome completo" />
+        </div>
+        <div class="sig-wrap">
+          <canvas id="sig-tecnico" class="sig-canvas"></canvas>
+        </div>
+        <div style="margin-top:8px;display:flex;gap:8px;">
+          <button type="button" class="btn btn-sm btn-outline" id="btn-clear-sig-tec">Limpar assinatura</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">O que falta preencher + Gemini</h3>
+        <ul class="missing-list" id="missing-list-preview"></ul>
+        <div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;">
+          <button type="button" class="btn btn-accent" style="flex:1;" id="btn-open-gemini-2">✨ Enviar pro Gemini completar o que falta</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">Gerar Relatório Final (Layout Original)</h3>
+        <p class="hint">O sistema preenche o arquivo original da empresa mantendo todas as fórmulas, logos e formatação idênticas.</p>
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <button type="button" class="btn btn-primary" id="btn-gerar-pdf">📄 Gerar PDF (3 Abas - Layout Original)</button>
+          <button type="button" class="btn btn-success" id="btn-compartilhar-pdf" style="display:none;">📤 Compartilhar PDF (WhatsApp / Email)</button>
+          <button type="button" class="btn btn-outline" id="btn-baixar-xlsm">📊 Baixar Excel Preenchido (.xlsm)</button>
+        </div>
+        <div id="pdf-result-box" style="margin-top:12px;display:none;">
+          <a id="pdf-download-link" class="btn btn-outline" style="width:100%;margin-bottom:8px;" download>⬇️ Baixar PDF gerado</a>
+          <iframe id="pdf-preview-frame" style="width:100%;height:420px;border:1px solid #cbd5e1;border-radius:10px;"></iframe>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="bottom-bar">
+    <button type="button" class="btn btn-outline" id="btn-prev">← Anterior</button>
+    <button type="button" class="btn btn-primary" id="btn-next">Próximo →</button>
+  </div>
+
+  <!-- MODAL GEMINI -->
+  <div class="modal-backdrop" id="modal-gemini">
+    <div class="modal">
+      <div class="card-title">
+        <span>✨ Completar com o Gemini</span>
+        <button type="button" class="btn btn-sm btn-outline" data-close="modal-gemini">Fechar</button>
+      </div>
+      <p class="hint">Escreva um resumo rápido do que você fez (ou dite por voz). Depois escolha usar direto com API Key OU copiar para o app Gemini do celular!</p>
+
+      <div class="field">
+        <label>Rascunho rápido / o que você fez no atendimento (opcional)</label>
+        <textarea id="gemini-notes" placeholder="Ex: Troquei filtro de ar e óleo ultra coolant, máquina UP6 com 9500h, vazamento na mangueira da válvula termostática, fiz paliativo e recomendo trocar conexões na próxima visita..."></textarea>
+      </div>
+
+      <div class="card" style="background:#f8fafc;padding:10px;margin-bottom:10px;">
+        <strong style="font-size:13px;display:block;margin-bottom:6px;">Modo 1 — App Gemini do Celular (Grátis, sem chave API)</strong>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+          <button type="button" class="btn btn-sm btn-accent" id="btn-copy-prompt">📋 1. Copiar Prompt p/ Gemini</button>
+          <button type="button" class="btn btn-sm btn-outline" id="btn-share-prompt">📤 Compartilhar p/ Gemini</button>
+        </div>
+        <div class="field" style="margin-bottom:6px;">
+          <label>2. Cole aqui a resposta JSON que o Gemini te deu:</label>
+          <textarea id="gemini-paste-reply" style="min-height:80px;" placeholder='Cole aqui a resposta do Gemini...'></textarea>
+        </div>
+        <button type="button" class="btn btn-sm btn-success" style="width:100%;" id="btn-apply-gemini-reply">✅ Aplicar resposta nos campos faltantes</button>
+      </div>
+
+      <div class="card" style="background:#f8fafc;padding:10px;margin-bottom:4px;">
+        <strong style="font-size:13px;display:block;margin-bottom:6px;">Modo 2 — Direto pela API do Gemini (1 clique)</strong>
+        <div class="field">
+          <label>Gemini API Key (salva só no seu navegador)</label>
+          <input type="password" id="gemini-api-key" placeholder="AIza..." />
+        </div>
+        <button type="button" class="btn btn-primary" style="width:100%;" id="btn-run-gemini-api">⚡ Completar automaticamente agora</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL MENU / RASCUNHOS / QR -->
+  <div class="modal-backdrop" id="modal-menu">
+    <div class="modal">
+      <div class="card-title">
+        <span>Opções & Abrir no Celular</span>
+        <button type="button" class="btn btn-sm btn-outline" data-close="modal-menu">Fechar</button>
+      </div>
+
+      <div class="card" style="background:#f8fafc;text-align:center;">
+        <strong style="font-size:13px;display:block;margin-bottom:6px;">📱 Abrir no Celular (mesmo Wi-Fi)</strong>
+        <div id="qr-container" style="margin:6px auto;max-width:190px;"></div>
+        <code id="lan-url-text" style="font-size:12px;word-break:break-all;"></code>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;">
+        <button type="button" class="btn btn-outline" id="btn-save-draft">💾 Salvar rascunho atual</button>
+        <button type="button" class="btn btn-outline" id="btn-load-sample">📥 Carregar dados do Excel original (exemplo)</button>
+        <button type="button" class="btn btn-outline" id="btn-new-report" style="color:#b91c1c;">🧹 Novo relatório em branco</button>
+      </div>
+
+      <h4 style="margin:8px 0 6px;font-size:13px;">Rascunhos salvos</h4>
+      <div id="drafts-list"></div>
+    </div>
+  </div>
+
+  <!-- MODAL CLIENTES SALVOS -->
+  <div class="modal-backdrop" id="modal-clientes">
+    <div class="modal">
+      <div class="card-title">
+        <span>Clientes Salvos</span>
+        <button type="button" class="btn btn-sm btn-outline" data-close="modal-clientes">Fechar</button>
+      </div>
+      <div id="clientes-list"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

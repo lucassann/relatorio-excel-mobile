@@ -1,0 +1,10 @@
+{
+  "name": "Relatório Técnico IR",
+  "short_name": "Relatório IR",
+  "description": "Preenchimento rápido no celular com layout original Excel e PDF",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#b91c1c",
+  "icons": []
+}
