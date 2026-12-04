@@ -1,4 +1,7 @@
 const STORAGE_KEY = "ir_relatorio_atual_v1";
+const IDB_NAME = "ir_relatorio_db_v1";
+const IDB_STORE = "kv";
+const TOTAL_PHOTO_SLOTS = 12;
 const CLIENTS_KEY = "ir_relatorio_clientes_v1";
 const EQUIPS_KEY = "ir_relatorio_equipamentos_v1";
 const TECH_KEY = "ir_relatorio_tecnico_v1";
@@ -17,6 +20,60 @@ let schema = null;
 let lastPdfBlob = null;
 let lastPdfName = "Relatorio.pdf";
 let sigPads = {};
+let extraFotosExpanded = false;
+let _saveTimer = null;
+
+function openAppDb() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === "undefined") return reject(new Error("IndexedDB unavailable"));
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbGet(key) {
+  try {
+    const db = await openAppDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, "readonly");
+      const req = tx.objectStore(IDB_STORE).get(key);
+      req.onsuccess = () => resolve(req.result ?? null);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function idbSet(key, value) {
+  try {
+    const db = await openAppDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, "readwrite");
+      const req = tx.objectStore(IDB_STORE).put(value, key);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeFotos(targetState = state) {
+  if (!targetState) return;
+  const arr = Array.isArray(targetState.fotos) ? targetState.fotos.slice(0, TOTAL_PHOTO_SLOTS) : [];
+  while (arr.length < TOTAL_PHOTO_SLOTS) arr.push({ image_data: "", legenda: "" });
+  targetState.fotos = arr.map((f) => ({
+    image_data: f?.image_data || "",
+    legenda: f?.legenda || "",
+  }));
+}
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -29,13 +86,24 @@ function showToast(msg, ms = 2600) {
   el._t = setTimeout(() => el.classList.remove("show"), ms);
 }
 
-function saveLocal() {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch (e) {
-    console.warn("LocalStorage cheio:", e);
-  }
+function saveLocal(immediate = false) {
   refreshMissingCount();
+  const persist = async () => {
+    const ok = await idbSet(STORAGE_KEY, state);
+    if (!ok) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (e) {
+        console.warn("Armazenamento cheio:", e);
+      }
+    }
+  };
+  clearTimeout(_saveTimer);
+  if (immediate) {
+    persist();
+  } else {
+    _saveTimer = setTimeout(persist, 120);
+  }
 }
 
 async function apiPost(url, body) {
@@ -333,7 +401,7 @@ function compressPhotoFile(file) {
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
-        const max = 1200;
+        const max = 1800;
         let { width, height } = img;
         if (width > max || height > max) {
           const r = Math.min(max / width, max / height);
@@ -344,7 +412,7 @@ function compressPhotoFile(file) {
         cv.width = width;
         cv.height = height;
         cv.getContext("2d").drawImage(img, 0, 0, width, height);
-        resolve(cv.toDataURL("image/jpeg", 0.82));
+        resolve(cv.toDataURL("image/jpeg", 0.88));
       };
       img.onerror = reject;
       img.src = reader.result;
@@ -354,53 +422,70 @@ function compressPhotoFile(file) {
   });
 }
 
-function renderFotos() {
-  const root = $("#fotos-grid");
-  root.innerHTML = "";
-  state.fotos = state.fotos || Array.from({ length: 6 }, () => ({ image_data: "", legenda: "" }));
-  state.fotos.forEach((f, idx) => {
-    const card = document.createElement("div");
-    card.className = "photo-card";
-    card.innerHTML = `
-      <div class="item-row-head">
-        <span>Foto ${idx + 1}</span>
-        ${f.image_data ? `<button type="button" class="btn btn-sm btn-outline" data-rem="${idx}">Remover</button>` : ""}
-      </div>
-      ${
-        f.image_data
-          ? `<img class="photo-preview" src="${f.image_data}" alt="Foto ${idx + 1}" />`
-          : `<div class="photo-placeholder">Sem foto</div>`
-      }
-      <input type="file" accept="image/*" style="display:none;" id="foto-input-${idx}" />
-      <button type="button" class="btn btn-sm btn-outline" style="width:100%;margin-bottom:8px;" data-pick="${idx}">📷 Tirar / Escolher Foto</button>
-      <input type="text" data-cap="${idx}" value="${escapeHtml(f.legenda || "")}" placeholder="Legenda da foto ${idx + 1}" />
-    `;
-    $(`[data-pick="${idx}"]`, card).addEventListener("click", () => $(`#foto-input-${idx}`, card).click());
-    $(`#foto-input-${idx}`, card).addEventListener("change", async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      try {
-        state.fotos[idx].image_data = await compressPhotoFile(file);
-        saveLocal();
-        renderFotos();
-      } catch {
-        showToast("Não foi possível carregar a imagem.");
-      }
-    });
-    const remBtn = $(`[data-rem="${idx}"]`, card);
-    if (remBtn) {
-      remBtn.addEventListener("click", () => {
-        state.fotos[idx].image_data = "";
-        saveLocal();
-        renderFotos();
-      });
+function createPhotoCard(f, idx) {
+  const card = document.createElement("div");
+  card.className = "photo-card";
+  card.innerHTML = `
+    <div class="item-row-head">
+      <span>Foto ${idx + 1}</span>
+      ${f.image_data ? `<button type="button" class="btn btn-sm btn-outline" data-rem="${idx}">Remover</button>` : ""}
+    </div>
+    ${
+      f.image_data
+        ? `<img class="photo-preview" src="${f.image_data}" alt="Foto ${idx + 1}" />`
+        : `<div class="photo-placeholder">Sem foto</div>`
     }
-    $(`[data-cap="${idx}"]`, card).addEventListener("input", (e) => {
-      state.fotos[idx].legenda = e.target.value;
-      saveLocal();
-    });
-    root.appendChild(card);
+    <input type="file" accept="image/*" style="display:none;" id="foto-input-${idx}" />
+    <button type="button" class="btn btn-sm btn-outline" style="width:100%;margin-bottom:8px;" data-pick="${idx}">📷 Tirar / Escolher Foto</button>
+    <input type="text" data-cap="${idx}" value="${escapeHtml(f.legenda || "")}" placeholder="Legenda da foto ${idx + 1}" />
+  `;
+  $(`[data-pick="${idx}"]`, card).addEventListener("click", () => $(`#foto-input-${idx}`, card).click());
+  $(`#foto-input-${idx}`, card).addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      state.fotos[idx].image_data = await compressPhotoFile(file);
+      saveLocal(true);
+      renderFotos();
+    } catch {
+      showToast("Não foi possível carregar a imagem.");
+    }
   });
+  const remBtn = $(`[data-rem="${idx}"]`, card);
+  if (remBtn) {
+    remBtn.addEventListener("click", () => {
+      state.fotos[idx].image_data = "";
+      saveLocal(true);
+      renderFotos();
+    });
+  }
+  $(`[data-cap="${idx}"]`, card).addEventListener("input", (e) => {
+    state.fotos[idx].legenda = e.target.value;
+    saveLocal();
+  });
+  return card;
+}
+
+function renderFotos() {
+  normalizeFotos();
+  const root = $("#fotos-grid");
+  const extraRoot = $("#fotos-extra-grid");
+  const extraPanel = $("#fotos-extra-panel");
+  const toggleBtn = $("#btn-toggle-extra-fotos");
+  root.innerHTML = "";
+  extraRoot.innerHTML = "";
+
+  state.fotos.slice(0, 6).forEach((f, idx) => root.appendChild(createPhotoCard(f, idx)));
+
+  const extraFotos = state.fotos.slice(6, TOTAL_PHOTO_SLOTS);
+  const hasAnyExtra = extraFotos.some((f) => f.image_data || f.legenda);
+  if (hasAnyExtra) extraFotosExpanded = true;
+
+  extraFotos.forEach((f, offset) => extraRoot.appendChild(createPhotoCard(f, 6 + offset)));
+  extraPanel.style.display = extraFotosExpanded ? "block" : "none";
+  toggleBtn.textContent = extraFotosExpanded
+    ? "▲ Ocultar fotos extras (Página 2: Fotos 7 a 12)"
+    : "➕ Adicionar fotos extras (Página 2: Fotos 7 a 12)";
 }
 
 function setupSignaturePad(canvasId, stateKey) {
@@ -754,6 +839,167 @@ function renderEquipamentosModal() {
   });
 }
 
+let pastePreviewState = { values: {}, status: {} };
+let pasteParseTimer = null;
+
+function getReportTextFields() {
+  return schema?.report_text_fields || [
+    { key: "motivo_atendimento", label: "Motivo do atendimento solicitado pelo cliente" },
+    { key: "estado_inicial", label: "Estado da máquina no início do atendimento (alarmes e defeitos)" },
+    { key: "diagnostico_aplicado", label: "Diagnóstico a ser aplicado" },
+    { key: "servicos_executados", label: "Descrição dos serviços executados" },
+    { key: "estado_final", label: "Estado final da máquina após o atendimento" },
+    { key: "novo_atendimento", label: "Haverá novo atendimento e serviços a executar" },
+    { key: "enviar_oficina", label: "Necessidade de enviar a máquina para a oficina" },
+  ];
+}
+
+function resetPastePreviewFromCurrent() {
+  pastePreviewState = { values: {}, status: {} };
+  getReportTextFields().forEach(({ key }) => {
+    pastePreviewState.values[key] = state[key] || "";
+    pastePreviewState.status[key] = "current";
+  });
+}
+
+function setPasteStatus(msg, kind = "") {
+  const el = $("#paste-parse-status");
+  if (!el) return;
+  el.textContent = msg;
+  el.className = "parse-status" + (kind ? ` ${kind}` : "");
+}
+
+function renderPastePreviewFields() {
+  const root = $("#paste-preview-fields");
+  if (!root) return;
+  root.innerHTML = "";
+  const fields = getReportTextFields();
+
+  fields.forEach(({ key, label }) => {
+    const val = pastePreviewState.values[key] ?? "";
+    const st = pastePreviewState.status[key] || "current";
+    const card = document.createElement("div");
+    card.className = `preview-field-card${st === "detected" ? " detected" : st === "edited" ? " edited" : ""}`;
+
+    let pillText = val.trim() ? "Atual" : "Vazio";
+    let pillCls = "pill-mini";
+    if (st === "detected") {
+      pillText = "✨ Detectado";
+      pillCls = "pill-mini detected";
+    } else if (st === "edited") {
+      pillText = "✏️ Editado";
+      pillCls = "pill-mini edited";
+    }
+
+    const minH = key === "servicos_executados" ? "110px" : key === "enviar_oficina" ? "48px" : "76px";
+    const oficinaChips =
+      key === "enviar_oficina"
+        ? `<div class="chips" style="margin-bottom:6px;">
+             <button type="button" class="chip" data-prev-oficina="Não há necessidade de enviar a máquina para a oficina.">Não enviar</button>
+             <button type="button" class="chip" data-prev-oficina="Sim, necessário enviar a máquina para a oficina.">Sim, enviar</button>
+           </div>`
+        : "";
+
+    card.innerHTML = `
+      <div class="preview-field-head">
+        <label>${escapeHtml(label)}</label>
+        <span class="${pillCls}" data-pill="${key}">${pillText}</span>
+      </div>
+      ${oficinaChips}
+      <textarea data-preview-field="${key}" style="min-height:${minH};"></textarea>
+    `;
+
+    const ta = $("[data-preview-field]", card);
+    ta.value = val;
+    ta.addEventListener("input", () => {
+      pastePreviewState.values[key] = ta.value;
+      pastePreviewState.status[key] = "edited";
+      card.className = "preview-field-card edited";
+      const pill = $(`[data-pill="${key}"]`, card);
+      if (pill) {
+        pill.textContent = "✏️ Editado";
+        pill.className = "pill-mini edited";
+      }
+    });
+
+    $$("[data-prev-oficina]", card).forEach((chip) => {
+      chip.addEventListener("click", () => {
+        ta.value = chip.dataset.prevOficina;
+        ta.dispatchEvent(new Event("input"));
+      });
+    });
+
+    root.appendChild(card);
+  });
+}
+
+function applyParsedFieldsToPreview(fields, sourceLabel = "texto colado") {
+  const overwrite = $("#chk-paste-overwrite")?.checked ?? true;
+  let updatedCount = 0;
+  let skippedCount = 0;
+
+  getReportTextFields().forEach(({ key }) => {
+    const incoming = (fields?.[key] || "").trim();
+    if (!incoming) return;
+    const currentVal = (pastePreviewState.values[key] || "").trim();
+    if (overwrite || !currentVal) {
+      pastePreviewState.values[key] = incoming;
+      pastePreviewState.status[key] = "detected";
+      updatedCount += 1;
+    } else {
+      skippedCount += 1;
+    }
+  });
+
+  renderPastePreviewFields();
+
+  if (updatedCount > 0) {
+    const skippedNote = skippedCount ? ` (${skippedCount} já preenchido(s) mantido(s))` : "";
+    setPasteStatus(
+      `✅ ${updatedCount} tópico(s) ajustado(s) do ${sourceLabel}${skippedNote}. Edite o que quiser abaixo e clique em Aplicar.`,
+      "ok"
+    );
+  } else if (skippedCount > 0) {
+    setPasteStatus(
+      `⚠️ ${skippedCount} tópico(s) encontrados, mas os campos já estavam preenchidos. Marque "Substituir já preenchidos" para atualizar.`,
+      "warn"
+    );
+  } else {
+    setPasteStatus(
+      "⚠️ Não identifiquei títulos de tópicos nesse texto. Use '✨ Organizar com IA' ou edite manualmente os campos abaixo.",
+      "warn"
+    );
+  }
+}
+
+async function runTopicParse(rawText) {
+  const text = (rawText ?? $("#paste-topics-input")?.value ?? "").trim();
+  if (!text) {
+    setPasteStatus("Cole o texto acima ou edite diretamente qualquer tópico abaixo.");
+    return;
+  }
+  try {
+    const res = await apiPost("/api/report-texts/parse", { text });
+    const out = await res.json();
+    const label = out.method === "json" ? "JSON" : "texto por tópicos";
+    applyParsedFieldsToPreview(out.fields || {}, label);
+  } catch (e) {
+    setPasteStatus("Erro ao analisar texto: " + e.message, "warn");
+  }
+}
+
+function openPasteTopicsModal() {
+  resetPastePreviewFromCurrent();
+  renderPastePreviewFields();
+  const existingPaste = $("#paste-topics-input")?.value?.trim();
+  if (existingPaste) {
+    runTopicParse(existingPaste);
+  } else {
+    setPasteStatus("Cole o texto acima ou edite diretamente qualquer tópico abaixo.");
+  }
+  openModal("modal-paste-topics");
+}
+
 async function generatePdf() {
   const btn = $("#btn-gerar-pdf");
   const orig = btn.textContent;
@@ -789,8 +1035,19 @@ async function init() {
   sigPads.cliente = setupSignaturePad("#sig-cliente", "assinatura_cliente");
   sigPads.tecnico = setupSignaturePad("#sig-tecnico", "assinatura_tecnico");
 
-  const savedRaw = localStorage.getItem(STORAGE_KEY);
-  state = savedRaw ? JSON.parse(savedRaw) : schema.empty;
+  let savedState = await idbGet(STORAGE_KEY);
+  if (!savedState) {
+    const savedRaw = localStorage.getItem(STORAGE_KEY);
+    if (savedRaw) {
+      try {
+        savedState = JSON.parse(savedRaw);
+        await idbSet(STORAGE_KEY, savedState);
+        localStorage.removeItem(STORAGE_KEY);
+      } catch {}
+    }
+  }
+  state = savedState || schema.empty;
+  normalizeFotos();
   const savedTech = JSON.parse(localStorage.getItem(TECH_KEY) || "null");
   if (!state.nome_tecnico && savedTech?.nome_tecnico) state.nome_tecnico = savedTech.nome_tecnico;
   if (!state.assinatura_tecnico && savedTech?.assinatura_tecnico) state.assinatura_tecnico = savedTech.assinatura_tecnico;
@@ -919,8 +1176,107 @@ async function init() {
   // Modals
   $$("[data-close]").forEach((b) => b.addEventListener("click", () => closeModal(b.dataset.close)));
   [$("#btn-open-gemini"), $("#btn-gemini-diag"), $("#btn-gemini-comp"), $("#btn-open-gemini-2")].forEach((b) =>
-    b.addEventListener("click", () => openModal("modal-gemini"))
+    b?.addEventListener("click", () => openModal("modal-gemini"))
   );
+  [$("#btn-open-paste-topics"), $("#btn-paste-diag"), $("#btn-paste-comp")].forEach((b) =>
+    b?.addEventListener("click", openPasteTopicsModal)
+  );
+
+  $("#paste-topics-input")?.addEventListener("paste", () => {
+    setTimeout(() => runTopicParse($("#paste-topics-input").value), 30);
+  });
+  $("#paste-topics-input")?.addEventListener("input", () => {
+    clearTimeout(pasteParseTimer);
+    pasteParseTimer = setTimeout(() => runTopicParse($("#paste-topics-input").value), 250);
+  });
+  $("#chk-paste-overwrite")?.addEventListener("change", () => {
+    const txt = $("#paste-topics-input")?.value?.trim();
+    if (txt) {
+      resetPastePreviewFromCurrent();
+      runTopicParse(txt);
+    }
+  });
+  $("#btn-parse-topics-now")?.addEventListener("click", () => {
+    resetPastePreviewFromCurrent();
+    runTopicParse($("#paste-topics-input").value);
+  });
+  $("#btn-clipboard-paste")?.addEventListener("click", async () => {
+    try {
+      const clip = await navigator.clipboard.readText();
+      if (!clip.trim()) return showToast("Área de transferência vazia.");
+      $("#paste-topics-input").value = clip;
+      resetPastePreviewFromCurrent();
+      await runTopicParse(clip);
+    } catch {
+      $("#paste-topics-input")?.focus();
+      showToast("Toque na caixa e cole normalmente (Ctrl+V / Colar).");
+    }
+  });
+  $("#btn-copy-text-prompt")?.addEventListener("click", async () => {
+    try {
+      const merged = { ...state, ...pastePreviewState.values };
+      const res = await apiPost("/api/report-texts/prompt", {
+        data: merged,
+        raw_text: $("#paste-topics-input").value,
+      });
+      const { prompt } = await res.json();
+      await navigator.clipboard.writeText(prompt);
+      showToast("Prompt copiado! Cole no Gemini e depois traga a resposta.");
+    } catch (e) {
+      alert("Erro ao copiar prompt: " + e.message);
+    }
+  });
+  $("#btn-copy-current-texts")?.addEventListener("click", async () => {
+    try {
+      const merged = { ...state, ...pastePreviewState.values };
+      const res = await apiPost("/api/report-texts/prompt", { data: merged });
+      const { export_text } = await res.json();
+      await navigator.clipboard.writeText(export_text);
+      showToast("Textos dos 7 tópicos copiados!");
+    } catch (e) {
+      alert("Erro ao copiar textos: " + e.message);
+    }
+  });
+  $("#btn-ai-organize-texts")?.addEventListener("click", async () => {
+    const btn = $("#btn-ai-organize-texts");
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "⏳ Organizando...";
+    try {
+      const key = $("#gemini-api-key")?.value?.trim() || localStorage.getItem(APIKEY_KEY) || "";
+      const merged = { ...state, ...pastePreviewState.values };
+      const res = await apiPost("/api/report-texts/organize", {
+        raw_text: $("#paste-topics-input").value,
+        data: merged,
+        api_key: key,
+      });
+      const out = await res.json();
+      applyParsedFieldsToPreview(out.fields || {}, "Gemini IA");
+    } catch (e) {
+      alert("Erro ao organizar com IA: " + e.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  });
+  $("#btn-reset-paste-preview")?.addEventListener("click", () => {
+    resetPastePreviewFromCurrent();
+    renderPastePreviewFields();
+    setPasteStatus("Campos restaurados com os valores atuais do relatório.");
+  });
+  $("#btn-apply-paste-topics")?.addEventListener("click", () => {
+    let applied = 0;
+    getReportTextFields().forEach(({ key }) => {
+      const nextVal = (pastePreviewState.values[key] || "").trim();
+      if (nextVal !== (state[key] || "").trim()) applied += 1;
+      state[key] = nextVal;
+    });
+    saveLocal();
+    syncFieldsToUI();
+    $("#paste-topics-input").value = "";
+    closeModal("modal-paste-topics");
+    showToast(applied ? `${applied} tópico(s) aplicado(s) no relatório!` : "Textos atualizados no relatório!");
+  });
   $("#btn-open-menu").addEventListener("click", () => {
     loadDraftsModal();
     openModal("modal-menu");
@@ -1047,12 +1403,19 @@ async function init() {
   $("#btn-new-report").addEventListener("click", () => {
     if (!confirm("Limpar o relatório atual e começar um novo?")) return;
     state = JSON.parse(JSON.stringify(schema.empty));
+    extraFotosExpanded = false;
+    normalizeFotos();
     if (savedTech?.nome_tecnico) state.nome_tecnico = savedTech.nome_tecnico;
     if (savedTech?.assinatura_tecnico) state.assinatura_tecnico = savedTech.assinatura_tecnico;
-    saveLocal();
+    saveLocal(true);
     syncFieldsToUI();
     closeModal("modal-menu");
     showToast("Novo relatório iniciado!");
+  });
+
+  $("#btn-toggle-extra-fotos")?.addEventListener("click", () => {
+    extraFotosExpanded = !extraFotosExpanded;
+    renderFotos();
   });
 
   // Export PDF & XLSM

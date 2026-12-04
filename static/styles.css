@@ -534,3 +534,126 @@ input:focus, select:focus, textarea:focus {
   max-height: 160px;
   overflow-y: auto;
 }
+
+/* Modal Colar & Ajustar Textos */
+.modal-lg {
+  max-width: 760px;
+  padding-bottom: 0;
+}
+
+.toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.toggle-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
+  cursor: pointer;
+}
+
+.toggle-inline input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+.parse-status {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #e2e8f0;
+  margin-bottom: 10px;
+}
+
+.parse-status.ok {
+  background: #f0fdf4;
+  color: #166534;
+  border-color: #bbf7d0;
+}
+
+.parse-status.warn {
+  background: #fffbeb;
+  color: #92400e;
+  border-color: #fde68a;
+}
+
+.preview-fields-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.preview-field-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 10px;
+  background: #f8fafc;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.preview-field-card.detected {
+  border-color: #22c55e;
+  background: #f0fdf4;
+}
+
+.preview-field-card.edited {
+  border-color: #3b82f6;
+  background: #eff6ff;
+}
+
+.preview-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.preview-field-head label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #1e293b;
+  margin: 0;
+}
+
+.pill-mini {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.pill-mini.detected {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.pill-mini.edited {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.modal-sticky-footer {
+  position: sticky;
+  bottom: 0;
+  background: #fff;
+  border-top: 1px solid #e2e8f0;
+  padding: 10px 0 14px;
+  display: flex;
+  gap: 8px;
+  z-index: 5;
+}

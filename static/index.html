@@ -19,6 +19,7 @@
     </div>
     <div class="topbar-actions">
       <span id="missing-badge" class="pill-badge">0 pendentes</span>
+      <button type="button" class="btn btn-sm btn-success" id="btn-open-paste-topics" title="Colar texto melhorado do Gemini e ajustar tópicos">📋 Colar</button>
       <button type="button" class="btn btn-sm btn-accent" id="btn-open-gemini">✨ Gemini</button>
       <button type="button" class="btn btn-sm btn-ghost" id="btn-open-menu">☰</button>
     </div>
@@ -212,7 +213,10 @@
       <div class="card">
         <div class="card-title">
           <span>Diagnóstico Técnico (Aba REL.)</span>
-          <button type="button" class="btn btn-sm btn-accent" id="btn-gemini-diag">✨ Completar com Gemini</button>
+          <div class="card-title-actions">
+            <button type="button" class="btn btn-sm btn-success" id="btn-paste-diag">📋 Colar / Ajustar Tópicos</button>
+            <button type="button" class="btn btn-sm btn-accent" id="btn-gemini-diag">✨ Completar tudo</button>
+          </div>
         </div>
         <p class="hint">Dica: no celular, toque no campo e use o 🎙️ microfone do teclado para ditar rápido; depois o Gemini organiza o texto!</p>
 
@@ -296,7 +300,10 @@
       <div class="card">
         <div class="card-title">
           <span>Conclusão (Aba COMP. REL.)</span>
-          <button type="button" class="btn btn-sm btn-accent" id="btn-gemini-comp">✨ Completar com Gemini</button>
+          <div class="card-title-actions">
+            <button type="button" class="btn btn-sm btn-success" id="btn-paste-comp">📋 Colar / Ajustar Tópicos</button>
+            <button type="button" class="btn btn-sm btn-accent" id="btn-gemini-comp">✨ Completar tudo</button>
+          </div>
         </div>
         <div class="field">
           <label>Informar o estado final da máquina após o atendimento</label>
@@ -317,9 +324,16 @@
       </div>
 
       <div class="card">
-        <h3 class="card-title">Relatório Fotográfico (até 6 fotos)</h3>
-        <p class="hint">Toque para tirar foto com a câmera do celular ou escolher da galeria.</p>
+        <h3 class="card-title">Relatório Fotográfico (até 12 fotos)</h3>
+        <p class="hint">Fotos 1 a 6 vão na Página 1. Se preencher fotos 7 a 12, uma Página 2 é adicionada automaticamente no PDF.</p>
         <div class="photo-grid" id="fotos-grid"></div>
+        <div id="fotos-extra-wrap" style="margin-top:12px;">
+          <button type="button" class="btn btn-sm btn-outline" id="btn-toggle-extra-fotos" style="width:100%;">➕ Adicionar fotos extras (Página 2: Fotos 7 a 12)</button>
+          <div id="fotos-extra-panel" style="display:none;margin-top:12px;">
+            <p class="hint" style="margin-bottom:8px;">Página 2 — Fotos em tamanho ampliado (7 a 12)</p>
+            <div class="photo-grid" id="fotos-extra-grid"></div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -406,7 +420,7 @@
           <button type="button" class="btn btn-sm btn-outline" id="btn-share-prompt">📤 Compartilhar p/ Gemini</button>
         </div>
         <div class="field" style="margin-bottom:6px;">
-          <label>2. Cole aqui a resposta JSON que o Gemini te deu:</label>
+          <label>2. Cole aqui a resposta do Gemini (JSON ou texto por tópicos):</label>
           <textarea id="gemini-paste-reply" style="min-height:80px;" placeholder='Cole aqui a resposta do Gemini...'></textarea>
         </div>
         <button type="button" class="btn btn-sm btn-success" style="width:100%;" id="btn-apply-gemini-reply">✅ Aplicar resposta nos campos faltantes</button>
@@ -474,6 +488,49 @@
         <input type="text" id="search-equipamentos" placeholder="🔍 Buscar por modelo, série, código ou cliente..." />
       </div>
       <div id="equipamentos-list"></div>
+    </div>
+  </div>
+
+  <!-- MODAL COLAR E AJUSTAR TEXTOS POR TÓPICO -->
+  <div class="modal-backdrop" id="modal-paste-topics">
+    <div class="modal modal-lg">
+      <div class="card-title">
+        <span>📋 Colar & Ajustar Textos do Relatório</span>
+        <button type="button" class="btn btn-sm btn-outline" data-close="modal-paste-topics">Fechar</button>
+      </div>
+      <p class="hint">Cole o texto melhorado pelo Gemini. O sistema identifica os tópicos e preenche <strong>somente os 7 campos de texto do relatório</strong> para você revisar/editar rápido e aplicar.</p>
+
+      <div class="toolbar-row">
+        <button type="button" class="btn btn-sm btn-success" id="btn-clipboard-paste">📋 Colar do Copiar</button>
+        <button type="button" class="btn btn-sm btn-outline" id="btn-copy-text-prompt">📤 Copiar Prompt p/ Gemini</button>
+        <button type="button" class="btn btn-sm btn-outline" id="btn-copy-current-texts">📄 Copiar Textos Atuais</button>
+      </div>
+
+      <div class="field" style="margin-bottom:8px;">
+        <textarea id="paste-topics-input" style="min-height:115px;" placeholder="Cole aqui o texto gerado/melhorado pelo Gemini (ex: Motivo do atendimento: ..., Estado inicial: ..., Diagnóstico: ..., Serviços executados: ..., Estado final: ..., Novo atendimento: ..., Enviar para oficina: ...)"></textarea>
+      </div>
+
+      <div class="toolbar-row" style="justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <div style="display:flex;flex-wrap:wrap;gap:6px;">
+          <button type="button" class="btn btn-sm btn-accent" id="btn-parse-topics-now">⚡ Distribuir nos Tópicos</button>
+          <button type="button" class="btn btn-sm btn-outline" id="btn-ai-organize-texts" title="Usa a API do Gemini (se configurada) para melhorar e dividir texto sem títulos">✨ Organizar com IA</button>
+        </div>
+        <label class="toggle-inline">
+          <input type="checkbox" id="chk-paste-overwrite" checked />
+          <span>Substituir já preenchidos</span>
+        </label>
+      </div>
+
+      <div id="paste-parse-status" class="parse-status">
+        Cole o texto acima ou edite diretamente qualquer tópico abaixo.
+      </div>
+
+      <div id="paste-preview-fields" class="preview-fields-list"></div>
+
+      <div class="modal-sticky-footer">
+        <button type="button" class="btn btn-outline" id="btn-reset-paste-preview">↺ Restaurar atuais</button>
+        <button type="button" class="btn btn-success" id="btn-apply-paste-topics" style="flex:1;">✅ Aplicar no Relatório</button>
+      </div>
     </div>
   </div>
 

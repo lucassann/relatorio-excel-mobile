@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from lxml import etree
-from PIL import Image
+from PIL import Image, ImageOps
 
 MAIN_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -70,15 +70,27 @@ LUBRIFICANTES = [
 
 MANUTENCOES = ["2000", "4000", "6000", "8000", "16000", "40000", "Outro"]
 
-# Photo grid slots on COMP. REL. (0-indexed cols and rows)
+# Photo grid slots on COMP. REL. page 1 (0-indexed cols and rows; 12 cols x 1 row each)
 PHOTO_SLOTS = [
-    {"from_col": 0, "from_row": 32, "to_col": 12, "to_row": 33, "caption_cell": "A34"},
-    {"from_col": 12, "from_row": 32, "to_col": 24, "to_row": 33, "caption_cell": "M34"},
-    {"from_col": 24, "from_row": 32, "to_col": 36, "to_row": 33, "caption_cell": "Y34"},
-    {"from_col": 0, "from_row": 35, "to_col": 12, "to_row": 36, "caption_cell": "A37"},
-    {"from_col": 12, "from_row": 35, "to_col": 24, "to_row": 36, "caption_cell": "M37"},
-    {"from_col": 24, "from_row": 35, "to_col": 36, "to_row": 36, "caption_cell": "Y37"},
+    {"from_col": 0, "from_row": 32, "to_col": 12, "to_row": 33, "caption_cell": "A34", "box_w_pt": 342.0, "box_h_pt": 195.0},
+    {"from_col": 12, "from_row": 32, "to_col": 24, "to_row": 33, "caption_cell": "M34", "box_w_pt": 342.0, "box_h_pt": 195.0},
+    {"from_col": 24, "from_row": 32, "to_col": 36, "to_row": 33, "caption_cell": "Y34", "box_w_pt": 342.0, "box_h_pt": 195.0},
+    {"from_col": 0, "from_row": 35, "to_col": 12, "to_row": 36, "caption_cell": "A37", "box_w_pt": 342.0, "box_h_pt": 195.0},
+    {"from_col": 12, "from_row": 35, "to_col": 24, "to_row": 36, "caption_cell": "M37", "box_w_pt": 342.0, "box_h_pt": 195.0},
+    {"from_col": 24, "from_row": 35, "to_col": 36, "to_row": 36, "caption_cell": "Y37", "box_w_pt": 342.0, "box_h_pt": 195.0},
 ]
+
+# Extra photo grid slots on COMP. REL. page 2 (2 large columns x 3 rows = 6 big photos, Fotos 7..12)
+EXTRA_PHOTO_SLOTS = [
+    {"from_col": 0, "from_row": 50, "to_col": 18, "to_row": 51, "caption_cell": "A52", "num_cell": "A50", "box_w_pt": 513.0, "box_h_pt": 355.0},
+    {"from_col": 18, "from_row": 50, "to_col": 36, "to_row": 51, "caption_cell": "S52", "num_cell": "S50", "box_w_pt": 513.0, "box_h_pt": 355.0},
+    {"from_col": 0, "from_row": 53, "to_col": 18, "to_row": 54, "caption_cell": "A55", "num_cell": "A53", "box_w_pt": 513.0, "box_h_pt": 355.0},
+    {"from_col": 18, "from_row": 53, "to_col": 36, "to_row": 54, "caption_cell": "S55", "num_cell": "S53", "box_w_pt": 513.0, "box_h_pt": 355.0},
+    {"from_col": 0, "from_row": 56, "to_col": 18, "to_row": 57, "caption_cell": "A58", "num_cell": "A56", "box_w_pt": 513.0, "box_h_pt": 355.0},
+    {"from_col": 18, "from_row": 56, "to_col": 36, "to_row": 57, "caption_cell": "S58", "num_cell": "S56", "box_w_pt": 513.0, "box_h_pt": 355.0},
+]
+
+TOTAL_PHOTO_SLOTS = len(PHOTO_SLOTS) + len(EXTRA_PHOTO_SLOTS)
 
 
 def empty_report_data(use_slam_defaults: bool = True) -> dict[str, Any]:
@@ -165,7 +177,7 @@ def empty_report_data(use_slam_defaults: bool = True) -> dict[str, Any]:
         "estado_final": "",
         "novo_atendimento": "",
         "enviar_oficina": "",
-        "fotos": [{"image_data": "", "legenda": ""} for _ in range(6)],
+        "fotos": [{"image_data": "", "legenda": ""} for _ in range(TOTAL_PHOTO_SLOTS)],
     }
 
 
@@ -412,9 +424,10 @@ def extract_report_data(xlsm_path: str | Path = DEFAULT_TEMPLATE) -> dict[str, A
     data["estado_final"] = c3.get("B17", "").strip()
     data["novo_atendimento"] = c3.get("B23", "").strip()
     data["enviar_oficina"] = c3.get("B29", "").strip()
-    for idx, slot in enumerate(PHOTO_SLOTS):
+    for idx, slot in enumerate(PHOTO_SLOTS + EXTRA_PHOTO_SLOTS):
         cap = c3.get(slot["caption_cell"], "").strip()
-        data["fotos"][idx]["legenda"] = "" if cap == "IMAGE NOT AVALIABLE" else cap
+        if cap:
+            data["fotos"][idx]["legenda"] = "" if cap == "IMAGE NOT AVALIABLE" else cap
 
     return data
 
@@ -543,12 +556,15 @@ def _update_textbox3(drawing_bytes: bytes, text: str) -> bytes:
     return etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone="yes")
 
 
-def _decode_image_data(data_url: str, max_w: int = 1200, max_h: int = 900, as_png: bool = False) -> tuple[bytes, str, int, int] | None:
+def _decode_image_data(data_url: str, max_w: int = 1800, max_h: int = 1800, as_png: bool = False) -> tuple[bytes, str, int, int] | None:
     if not data_url or "base64," not in data_url:
         return None
     try:
         raw = base64.b64decode(data_url.split("base64,", 1)[1])
         img = Image.open(io.BytesIO(raw))
+        orig_format = (img.format or "").upper()
+        exif_orientation = img.getexif().get(274, 1) if hasattr(img, "getexif") else 1
+        img = ImageOps.exif_transpose(img)
         if as_png:
             img = img.convert("RGBA")
             bbox = img.getbbox()
@@ -558,13 +574,28 @@ def _decode_image_data(data_url: str, max_w: int = 1200, max_h: int = 900, as_pn
             buf = io.BytesIO()
             img.save(buf, format="PNG", optimize=True)
             return buf.getvalue(), "png", img.width, img.height
+        # Preserve original JPEG bytes without double compression when already within bounds
+        if (
+            orig_format == "JPEG"
+            and img.mode == "RGB"
+            and exif_orientation in (1, None)
+            and img.width <= max_w
+            and img.height <= max_h
+        ):
+            return raw, "jpg", img.width, img.height
         img = img.convert("RGB")
         img.thumbnail((max_w, max_h), Image.Resampling.LANCZOS)
         buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=85, optimize=True)
+        img.save(buf, format="JPEG", quality=93, subsampling=0, optimize=True)
         return buf.getvalue(), "jpg", img.width, img.height
     except Exception:
         return None
+
+
+def _split_emu_pos(pos_f: float, unit_pt: float) -> tuple[int, int]:
+    idx = int(pos_f)
+    off = int(round((pos_f - idx) * unit_pt * 12700.0))
+    return idx, max(0, off)
 
 
 def _add_image_anchor(
@@ -579,39 +610,60 @@ def _add_image_anchor(
     img_w: int,
     img_h: int,
     box_ratio: float = 1.6,
+    box_w_pt: float | None = None,
+    box_h_pt: float | None = None,
 ) -> None:
-    """Attach an image inside a cell box keeping aspect ratio via small offsets."""
-    # Compute subtle inset offsets (in EMUs, 9525 per px approx)
-    margin = 45000
+    """Attach an image inside a cell box keeping exact 1:1 aspect ratio."""
     anchor = etree.SubElement(drawing_root, f"{{{XDR_NS}}}twoCellAnchor", editAs="oneCell")
-
-    # Adjust spans slightly if image is tall vs wide so it never looks squished
     img_ratio = img_w / max(img_h, 1)
-    fc, fr, tc, tr = float(from_col), float(from_row), float(to_col), float(to_row)
-    col_span = tc - fc
-    row_span = tr - fr
 
-    fc_off, fr_off = margin, margin
-    tc_off, tr_off = -margin, -margin
-    if img_ratio < box_ratio * 0.75 and col_span >= 4:
-        shrink = min(col_span * 0.25, (col_span - row_span * img_ratio * 0.8) / 2)
-        if shrink > 0.3:
-            fc += int(shrink)
-            tc -= int(shrink)
-    elif img_ratio > box_ratio * 1.4 and row_span >= 2:
-        fr_off = int(margin * 2.5)
-        tr_off = -int(margin * 2.5)
+    if box_w_pt and box_h_pt and to_col > from_col and to_row > from_row:
+        col_w_pt = box_w_pt / (to_col - from_col)
+        row_h_pt = box_h_pt / (to_row - from_row)
+        pad_pt = 4.0
+        avail_w = max(box_w_pt - 2.0 * pad_pt, 10.0)
+        avail_h = max(box_h_pt - 2.0 * pad_pt, 10.0)
+        avail_ratio = avail_w / avail_h
+
+        if img_ratio < avail_ratio:
+            target_w = avail_h * img_ratio
+            inset_x_pt = pad_pt + (avail_w - target_w) / 2.0
+            inset_y_pt = pad_pt
+        else:
+            target_h = avail_w / img_ratio
+            inset_x_pt = pad_pt
+            inset_y_pt = pad_pt + (avail_h - target_h) / 2.0
+
+        fc, fc_off = _split_emu_pos(from_col + inset_x_pt / col_w_pt, col_w_pt)
+        tc, tc_off = _split_emu_pos(to_col - inset_x_pt / col_w_pt, col_w_pt)
+        fr, fr_off = _split_emu_pos(from_row + inset_y_pt / row_h_pt, row_h_pt)
+        tr, tr_off = _split_emu_pos(to_row - inset_y_pt / row_h_pt, row_h_pt)
+    else:
+        margin = 45000
+        fc, fr, tc, tr = int(from_col), int(from_row), int(to_col), int(to_row)
+        col_span = tc - fc
+        row_span = tr - fr
+        fc_off, fr_off = margin, margin
+        tc_off, tr_off = -margin, -margin
+        if img_ratio < box_ratio * 0.75 and col_span >= 4:
+            shrink = min(col_span * 0.25, (col_span - row_span * img_ratio * 0.8) / 2)
+            if shrink > 0.3:
+                fc += int(shrink)
+                tc -= int(shrink)
+        elif img_ratio > box_ratio * 1.4 and row_span >= 2:
+            fr_off = int(margin * 2.5)
+            tr_off = -int(margin * 2.5)
 
     el_from = etree.SubElement(anchor, f"{{{XDR_NS}}}from")
-    etree.SubElement(el_from, f"{{{XDR_NS}}}col").text = str(int(fc))
-    etree.SubElement(el_from, f"{{{XDR_NS}}}colOff").text = str(max(0, fc_off))
-    etree.SubElement(el_from, f"{{{XDR_NS}}}row").text = str(int(fr))
-    etree.SubElement(el_from, f"{{{XDR_NS}}}rowOff").text = str(max(0, fr_off))
+    etree.SubElement(el_from, f"{{{XDR_NS}}}col").text = str(fc)
+    etree.SubElement(el_from, f"{{{XDR_NS}}}colOff").text = str(fc_off)
+    etree.SubElement(el_from, f"{{{XDR_NS}}}row").text = str(fr)
+    etree.SubElement(el_from, f"{{{XDR_NS}}}rowOff").text = str(fr_off)
 
     el_to = etree.SubElement(anchor, f"{{{XDR_NS}}}to")
-    etree.SubElement(el_to, f"{{{XDR_NS}}}col").text = str(int(tc))
+    etree.SubElement(el_to, f"{{{XDR_NS}}}col").text = str(tc)
     etree.SubElement(el_to, f"{{{XDR_NS}}}colOff").text = str(tc_off)
-    etree.SubElement(el_to, f"{{{XDR_NS}}}row").text = str(int(tr))
+    etree.SubElement(el_to, f"{{{XDR_NS}}}row").text = str(tr)
     etree.SubElement(el_to, f"{{{XDR_NS}}}rowOff").text = str(tr_off)
 
     pic = etree.SubElement(anchor, f"{{{XDR_NS}}}pic")
@@ -673,6 +725,8 @@ def _attach_images_to_drawing(
             img_w=item["w"],
             img_h=item["h"],
             box_ratio=item.get("box_ratio", 1.6),
+            box_w_pt=item.get("box_w_pt"),
+            box_h_pt=item.get("box_h_pt"),
         )
         next_pic_id += 1
 
@@ -705,6 +759,160 @@ def _apply_fit_to_page(sheet_root: etree._Element, width: int = 1, height: int =
         pm.set("right", "0.25")
         pm.set("top", "0.25")
         pm.set("bottom", "0.25")
+
+
+def _idx_to_col(idx: int) -> str:
+    res = []
+    while idx > 0:
+        idx, rem = divmod(idx - 1, 26)
+        res.append(chr(ord("A") + rem))
+    return "".join(reversed(res))
+
+
+def _style_merged_row(
+    sd: etree._Element,
+    mcs: etree._Element,
+    row_num: int,
+    c_start: int,
+    c_end: int,
+    s_left: str,
+    s_mid: str,
+    s_right: str,
+    text: str = "",
+) -> None:
+    for ci in range(c_start, c_end + 1):
+        ref = f"{_idx_to_col(ci)}{row_num}"
+        cell = _find_or_create_cell(sd, ref)
+        cell.set("s", s_left if ci == c_start else (s_right if ci == c_end else s_mid))
+        if ci > c_start:
+            _clear_cell_value(cell)
+    start_ref = f"{_idx_to_col(c_start)}{row_num}"
+    end_ref = f"{_idx_to_col(c_end)}{row_num}"
+    if text:
+        _set_cell_text(sd, start_ref, text)
+    else:
+        _clear_cell_value(_find_or_create_cell(sd, start_ref))
+    if c_end > c_start:
+        etree.SubElement(mcs, f"{{{MAIN_NS}}}mergeCell", ref=f"{start_ref}:{end_ref}")
+
+
+def _has_extra_photos(fotos: list[dict[str, Any]]) -> bool:
+    for item in fotos[len(PHOTO_SLOTS):TOTAL_PHOTO_SLOTS]:
+        if str(item.get("image_data", "") or "").strip() or str(item.get("legenda", "") or "").strip():
+            return True
+    return False
+
+
+def _setup_extra_photo_page(
+    s3: etree._Element,
+    sd3: etree._Element,
+    wb_root: etree._Element,
+    data: dict[str, Any],
+    fotos: list[dict[str, Any]],
+    d3_imgs: list[dict[str, Any]],
+) -> None:
+    """Create Page 2 on COMP. REL. (rows 47..58) with 6 large high-visibility photo slots (Fotos 7..12)."""
+    for row in list(sd3.findall(f"{{{MAIN_NS}}}row")):
+        if int(row.attrib.get("r", "0")) > 46:
+            sd3.remove(row)
+
+    mcs = s3.find(f"{{{MAIN_NS}}}mergeCells")
+    if mcs is None:
+        mcs = etree.SubElement(s3, f"{{{MAIN_NS}}}mergeCells")
+    for mc in list(mcs.findall(f"{{{MAIN_NS}}}mergeCell")):
+        ref = mc.attrib.get("ref", "")
+        if any(_split_ref(part)[1] > 46 for part in ref.split(":") if part):
+            mcs.remove(mc)
+
+    # Row 47: Banner title
+    r47 = _find_or_create_row(sd3, 47)
+    r47.set("ht", "22")
+    r47.set("customHeight", "1")
+    _style_merged_row(sd3, mcs, 47, 1, 36, "1348", "1013", "1013", "RELATÓRIO FOTOGRÁFICO — PÁGINA 2 (ANEXO DE IMAGENS)")
+
+    # Row 48: Compact reference bar (Cliente / Atividade / Data)
+    r48 = _find_or_create_row(sd3, 48)
+    r48.set("ht", "19")
+    r48.set("customHeight", "1")
+    _style_merged_row(sd3, mcs, 48, 1, 4, "1255", "1255", "1255", "CLIENTE")
+    _style_merged_row(sd3, mcs, 48, 5, 22, "1245", "1245", "1245", str(data.get("cliente", "") or "").strip())
+    _style_merged_row(sd3, mcs, 48, 23, 27, "1289", "1289", "1289", "ATIVIDADE")
+    _style_merged_row(sd3, mcs, 48, 28, 32, "1293", "1293", "1293", str(data.get("numero_atividade", "") or "").strip())
+    _style_merged_row(sd3, mcs, 48, 33, 34, "1310", "1310", "1310", "DATA")
+    dt_raw = str(data.get("data", "") or "").strip()
+    dt_fmt = "/".join(reversed(dt_raw.split("-"))) if re.match(r"^\d{4}-\d{2}-\d{2}$", dt_raw) else dt_raw
+    _style_merged_row(sd3, mcs, 48, 35, 36, "1311", "1311", "1311", dt_fmt)
+
+    # Row 49: Spacer
+    r49 = _find_or_create_row(sd3, 49)
+    r49.set("ht", "8")
+    r49.set("customHeight", "1")
+
+    # Rows 50..58: 3 rows x 2 large photo columns (A..R and S..AJ)
+    for pair_idx in range(3):
+        base_r = 50 + pair_idx * 3
+        rw_num = _find_or_create_row(sd3, base_r)
+        rw_num.set("ht", "19")
+        rw_num.set("customHeight", "1")
+        rw_img = _find_or_create_row(sd3, base_r + 1)
+        rw_img.set("ht", "355")
+        rw_img.set("customHeight", "1")
+        rw_cap = _find_or_create_row(sd3, base_r + 2)
+        rw_cap.set("ht", "20")
+        rw_cap.set("customHeight", "1")
+
+        for col_half, (c_start, c_end) in enumerate([(1, 18), (19, 36)]):
+            slot_offset = pair_idx * 2 + col_half
+            photo_num = len(PHOTO_SLOTS) + slot_offset + 1
+            slot = EXTRA_PHOTO_SLOTS[slot_offset]
+            fobj = fotos[photo_num - 1] if photo_num - 1 < len(fotos) else {}
+            cap = str(fobj.get("legenda", "") or "").strip()
+            dec = _decode_image_data(str(fobj.get("image_data", "") or ""), max_w=1800, max_h=1800, as_png=False)
+
+            _style_merged_row(sd3, mcs, base_r, c_start, c_end, "1335", "1336", "1337", str(photo_num))
+            _style_merged_row(sd3, mcs, base_r + 1, c_start, c_end, "1349", "1350", "1351", "")
+            if dec:
+                b, ext, w, h = dec
+                d3_imgs.append({
+                    "bytes": b,
+                    "ext": ext,
+                    "w": w,
+                    "h": h,
+                    "from_col": slot["from_col"],
+                    "from_row": slot["from_row"],
+                    "to_col": slot["to_col"],
+                    "to_row": slot["to_row"],
+                    "box_w_pt": slot["box_w_pt"],
+                    "box_h_pt": slot["box_h_pt"],
+                })
+                cap_text = cap or f"Foto {photo_num}"
+            else:
+                cap_text = cap if cap else "—"
+            _style_merged_row(sd3, mcs, base_r + 2, c_start, c_end, "1338", "1339", "1340", cap_text)
+
+    mcs.set("count", str(len(mcs.findall(f"{{{MAIN_NS}}}mergeCell"))))
+
+    # Ensure manual page break after row 46 and expand Print_Area to A1:AJ58
+    rb = s3.find(f"{{{MAIN_NS}}}rowBreaks")
+    if rb is None:
+        rb = etree.Element(f"{{{MAIN_NS}}}rowBreaks", count="1", manualBreakCount="1")
+        drawing_el = s3.find(f"{{{MAIN_NS}}}drawing")
+        if drawing_el is not None:
+            drawing_el.addprevious(rb)
+        else:
+            s3.append(rb)
+    for b_el in list(rb):
+        rb.remove(b_el)
+    etree.SubElement(rb, f"{{{MAIN_NS}}}brk", id="46", max="16383", man="1")
+    rb.set("count", "1")
+    rb.set("manualBreakCount", "1")
+
+    dns_el = wb_root.find(f"{{{MAIN_NS}}}definedNames")
+    if dns_el is not None:
+        for dn in dns_el.findall(f"{{{MAIN_NS}}}definedName"):
+            if dn.attrib.get("name") == "_xlnm.Print_Area" and dn.attrib.get("localSheetId") == "2":
+                dn.text = "'COMP. REL.'!$A$1:$AJ$58"
+                break
 
 
 def _fix_parts_table_formatting(s2: etree._Element, styles_root: etree._Element) -> None:
@@ -1123,22 +1331,33 @@ def build_filled_xlsm(
         d2_imgs.append({"bytes": b, "ext": ext, "w": w, "h": h, "from_col": 25, "from_row": 90, "to_col": 34, "to_row": 93, "box_ratio": 2.8})
         d3_imgs.append({"bytes": b, "ext": ext, "w": w, "h": h, "from_col": 25, "from_row": 41, "to_col": 34, "to_row": 44, "box_ratio": 2.8})
 
+    wb_root = etree.fromstring(files["xl/workbook.xml"])
     fotos = data.get("fotos") or []
     for idx, slot in enumerate(PHOTO_SLOTS):
         fobj = fotos[idx] if idx < len(fotos) else {}
         cap = str(fobj.get("legenda", "") or "").strip()
-        dec = _decode_image_data(str(fobj.get("image_data", "") or ""), max_w=1200, max_h=900, as_png=False)
+        dec = _decode_image_data(str(fobj.get("image_data", "") or ""), max_w=1800, max_h=1800, as_png=False)
         if dec:
             b, ext, w, h = dec
             d3_imgs.append({
-                "bytes": b, "ext": ext, "w": w, "h": h,
-                "from_col": slot["from_col"], "from_row": slot["from_row"],
-                "to_col": slot["to_col"], "to_row": slot["to_row"],
-                "box_ratio": 1.35,
+                "bytes": b,
+                "ext": ext,
+                "w": w,
+                "h": h,
+                "from_col": slot["from_col"],
+                "from_row": slot["from_row"],
+                "to_col": slot["to_col"],
+                "to_row": slot["to_row"],
+                "box_w_pt": slot["box_w_pt"],
+                "box_h_pt": slot["box_h_pt"],
             })
             _set_cell_text(sd3, slot["caption_cell"], cap or f"Foto {idx + 1}")
         else:
             _set_cell_text(sd3, slot["caption_cell"], cap if cap else "IMAGE NOT AVALIABLE")
+
+    has_extra_page = _has_extra_photos(fotos)
+    if has_extra_page:
+        _setup_extra_photo_page(s3, sd3, wb_root, data, fotos, d3_imgs)
 
     if d1_imgs:
         files["xl/drawings/drawing1.xml"], files["xl/drawings/_rels/drawing1.xml.rels"] = _attach_images_to_drawing(
@@ -1165,10 +1384,9 @@ def build_filled_xlsm(
 
     # Apply fit-to-page on SLAM TOOL and COMP. REL. so PDF never clips
     _apply_fit_to_page(s1, width=1, height=1)
-    _apply_fit_to_page(s3, width=1, height=1)
+    _apply_fit_to_page(s3, width=1, height=0 if has_extra_page else 1)
 
     if pdf_three_tabs_only:
-        wb_root = etree.fromstring(files["xl/workbook.xml"])
         sheets_el = wb_root.find(f"{{{MAIN_NS}}}sheets")
         if sheets_el is not None:
             for i, sh in enumerate(list(sheets_el.findall(f"{{{MAIN_NS}}}sheet"))):
@@ -1180,7 +1398,6 @@ def build_filled_xlsm(
                 lid = dn.attrib.get("localSheetId")
                 if lid is not None and int(lid) >= 3:
                     dns_el.remove(dn)
-        files["xl/workbook.xml"] = etree.tostring(wb_root, xml_declaration=True, encoding="UTF-8", standalone="yes")
         # Give extra vertical space for SLAM TOOL signature row 72
         for r_num, h_val in [(67, "18"), (68, "18"), (69, "14"), (70, "14"), (72, "30")]:
             rw = _find_or_create_row(sd1, r_num)
@@ -1191,6 +1408,7 @@ def build_filled_xlsm(
             for cf in list(s_root.findall(f"{{{MAIN_NS}}}conditionalFormatting")):
                 s_root.remove(cf)
 
+    files["xl/workbook.xml"] = etree.tostring(wb_root, xml_declaration=True, encoding="UTF-8", standalone="yes")
     files["xl/worksheets/sheet1.xml"] = etree.tostring(s1, xml_declaration=True, encoding="UTF-8", standalone="yes")
     files["xl/worksheets/sheet2.xml"] = etree.tostring(s2, xml_declaration=True, encoding="UTF-8", standalone="yes")
     files["xl/worksheets/sheet3.xml"] = etree.tostring(s3, xml_declaration=True, encoding="UTF-8", standalone="yes")
@@ -1208,7 +1426,7 @@ def generate_pdf(
     output_pdf: str | Path,
     template_path: str | Path = DEFAULT_TEMPLATE,
 ) -> Path:
-    """Render a 3-page PDF (SLAM TOOL, REL., COMP. REL.) preserving original layout."""
+    """Render a 3-page (or 4-page with extra photos) high-quality PDF preserving original layout."""
     output_pdf = Path(output_pdf)
     output_pdf.parent.mkdir(parents=True, exist_ok=True)
 
@@ -1222,21 +1440,32 @@ def generate_pdf(
 
         env = os.environ.copy()
         env["HOME"] = str(tmp)
-        cmd = [
-            "libreoffice",
-            f"-env:UserInstallation=file://{lo_profile}",
-            "--headless",
-            "--norestore",
-            "--convert-to",
-            "pdf",
-            "--outdir",
-            str(tmp),
-            str(temp_xlsm),
-        ]
-        res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120)
+        hq_filter = (
+            'pdf:calc_pdf_Export:{"ReduceImageResolution":{"type":"boolean","value":"false"},'
+            '"Quality":{"type":"long","value":"95"}}'
+        )
         rendered = tmp / "report_3tabs.pdf"
-        if res.returncode != 0 or not rendered.exists():
-            raise RuntimeError(f"Erro ao gerar PDF via LibreOffice: {res.stderr or res.stdout}")
+        last_err = ""
+        for convert_arg in (hq_filter, "pdf"):
+            if rendered.exists():
+                rendered.unlink()
+            cmd = [
+                "libreoffice",
+                f"-env:UserInstallation=file://{lo_profile}",
+                "--headless",
+                "--norestore",
+                "--convert-to",
+                convert_arg,
+                "--outdir",
+                str(tmp),
+                str(temp_xlsm),
+            ]
+            res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120)
+            if res.returncode == 0 and rendered.exists():
+                break
+            last_err = res.stderr or res.stdout
+        if not rendered.exists():
+            raise RuntimeError(f"Erro ao gerar PDF via LibreOffice: {last_err}")
         shutil.copy2(rendered, output_pdf)
 
     return output_pdf

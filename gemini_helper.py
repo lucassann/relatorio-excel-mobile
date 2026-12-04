@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import unicodedata
 from typing import Any
 
 import requests
@@ -186,13 +187,349 @@ def _extract_json_block(text: str) -> dict[str, Any]:
     return parsed
 
 
+REPORT_TEXT_FIELDS: list[tuple[str, str]] = [
+    ("motivo_atendimento", "Motivo do atendimento solicitado pelo cliente"),
+    ("estado_inicial", "Estado da máquina no início do atendimento (alarmes e defeitos)"),
+    ("diagnostico_aplicado", "Diagnóstico a ser aplicado"),
+    ("servicos_executados", "Descrição dos serviços executados"),
+    ("estado_final", "Estado final da máquina após o atendimento"),
+    ("novo_atendimento", "Haverá novo atendimento e serviços a executar"),
+    ("enviar_oficina", "Necessidade de enviar a máquina para a oficina"),
+]
+REPORT_TEXT_FIELD_KEYS = {k for k, _ in REPORT_TEXT_FIELDS}
+
+_STOP_SECTION_MARKERS = (
+    "pecas aplicadas",
+    "pecas substituidas",
+    "pecas trocadas",
+    "pecas utilizadas",
+    "pecas recomendadas",
+    "pecas necessarias",
+    "dados do cliente",
+    "dados do equipamento",
+    "dados da atividade",
+    "slam tool",
+    "observacoes slam",
+    "horarios",
+    "despesas",
+    "liberacoes",
+    "assinatura",
+    "relatorio fotografico",
+    "fotos",
+)
+
+_NON_HEADER_PREFIXES = (
+    "nao ",
+    "sim ",
+    "sem ",
+    "foi ",
+    "foram ",
+    "o equipamento ",
+    "a maquina ",
+    "equipamento ",
+    "maquina ",
+    "apos ",
+    "durante ",
+)
+
+
+def _normalize_label(text: str) -> str:
+    no_accents = "".join(
+        ch for ch in unicodedata.normalize("NFKD", text or "")
+        if not unicodedata.combining(ch)
+    )
+    cleaned = re.sub(r"[^a-zA-Z0-9\s]", " ", no_accents.lower())
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _clean_markdown_text(text: str) -> str:
+    cleaned = text or ""
+    # Convert common HTML break/block tags to newlines and strip common inline HTML tags
+    cleaned = re.sub(r"</?(?:br|p|div|li|ul|ol|h[1-6]|blockquote)\b[^>]*>", "\n", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"</?(?:b|strong|i|em|u|span|code|pre|a|small)\b[^>]*>", "", cleaned, flags=re.IGNORECASE)
+    # Unwrap <<texto>> or <texto> placeholders while preserving math like "< 18 kg" or "> 50V"
+    cleaned = re.sub(r"<<([^<>\n]+)>>", r"\1", cleaned)
+    cleaned = re.sub(r"<([^<>\n]+)>", r"\1", cleaned)
+    cleaned = cleaned.replace("<>", "")
+
+    lines_out: list[str] = []
+    for raw in cleaned.splitlines():
+        line = raw.rstrip()
+        # Strip markdown emphasis/code ticks
+        line = re.sub(r"\*\*(.*?)\*\*", r"\1", line)
+        line = re.sub(r"__(.*?)__", r"\1", line)
+        line = re.sub(r"`([^`]+)`", r"\1", line)
+        # Strip leading markdown blockquote/angle brackets (unless followed by a number like "> 50")
+        line = re.sub(r"^\s*[-*•]?\s*(?:>\s*)+(?!\d)", "", line)
+        line = re.sub(r"^\s*<+(?!\s*\d)\s*", "", line)
+        line = re.sub(r"\s*[<>]+\s*$", "", line)
+        line = re.sub(r"^\s*\*\s+", "- ", line)
+        lines_out.append(line)
+    joined = "\n".join(lines_out).strip()
+    return re.sub(r"\n{3,}", "\n\n", joined)
+
+
+def _match_topic_key(norm_label: str) -> str | None:
+    if not norm_label:
+        return None
+
+    for marker in _STOP_SECTION_MARKERS:
+        if marker in norm_label:
+            return "__STOP__"
+
+    if (
+        "novo atendimento" in norm_label
+        or "proximo atendimento" in norm_label
+        or "proxima visita" in norm_label
+        or "havera novo" in norm_label
+        or "servicos a executar" in norm_label
+        or norm_label in ("retorno", "pendencias", "servicos pendentes", "recomendacoes futuras")
+    ):
+        return "novo_atendimento"
+
+    if (
+        ("enviar" in norm_label and "oficina" in norm_label)
+        or "envio para oficina" in norm_label
+        or "envio a oficina" in norm_label
+        or "maquina para a oficina" in norm_label
+        or "maquina para oficina" in norm_label
+        or norm_label in ("oficina", "necessidade de envio", "enviar oficina")
+    ):
+        return "enviar_oficina"
+
+    if (
+        "estado final" in norm_label
+        or "condicao final" in norm_label
+        or "situacao final" in norm_label
+        or "resultado final" in norm_label
+        or "estado da maquina apos" in norm_label
+        or "apos o atendimento" in norm_label
+        or norm_label == "testes finais"
+    ):
+        return "estado_final"
+
+    if (
+        "motivo" in norm_label
+        or "solicitacao do cliente" in norm_label
+        or "solicitado pelo cliente" in norm_label
+        or norm_label in ("solicitacao", "chamado", "ocorrencia", "relato inicial", "relato do cliente", "queixa")
+    ):
+        return "motivo_atendimento"
+
+    if (
+        "estado inicial" in norm_label
+        or "estado da maquina no inicio" in norm_label
+        or "no inicio do atendimento" in norm_label
+        or "condicao inicial" in norm_label
+        or "situacao inicial" in norm_label
+        or "alarmes e defeitos" in norm_label
+        or "alarmes ou defeitos" in norm_label
+        or "defeitos encontrados" in norm_label
+        or "inspecao inicial" in norm_label
+        or "avaliacao inicial" in norm_label
+    ):
+        return "estado_inicial"
+
+    if (
+        "diagnostico" in norm_label
+        or "causa raiz" in norm_label
+        or "causa provavel" in norm_label
+        or "analise tecnica" in norm_label
+        or "plano de acao" in norm_label
+        or "acoes necessarias" in norm_label
+    ):
+        return "diagnostico_aplicado"
+
+    if (
+        "servicos executados" in norm_label
+        or "descricao dos servicos" in norm_label
+        or "servicos realizados" in norm_label
+        or "atividades realizadas" in norm_label
+        or "atividades executadas" in norm_label
+        or "procedimentos realizados" in norm_label
+        or "procedimentos executados" in norm_label
+        or "trabalhos realizados" in norm_label
+        or "intervencoes realizadas" in norm_label
+        or "o que foi feito" in norm_label
+        or "execucao do servico" in norm_label
+    ):
+        return "servicos_executados"
+
+    if norm_label in ("conclusao", "conclusao do atendimento", "conclusao tecnica", "consideracoes finais"):
+        return "__CONCLUSAO__"
+
+    return None
+
+
+def _strip_heading_decorations(line: str) -> tuple[str, bool, bool]:
+    """Strip markdown prefixes/bullets/numbering. Returns (clean, is_md_heading, is_bold)."""
+    s = line.strip()
+    is_md_heading = bool(re.match(r"^#{1,6}\s+", s))
+    s = re.sub(r"^#{1,6}\s*", "", s)
+    s = re.sub(r"^>+\s*", "", s)
+    s = re.sub(r"^[-*•]\s+", "", s)
+    # Strip leading emojis/symbols (non-ascii symbols) before optional numbering
+    s = re.sub(r"^[^\w\sÀ-ÿ]+", "", s).strip()
+    is_bold = bool(re.match(r"^\*\*[^*]+\*\*\s*$", s) or re.match(r"^__[^_]+__\s*$", s))
+    s = s.replace("**", "").replace("__", "").replace("`", "").strip()
+    # Strip leading numbering like "1.", "1)", "1 -", "3.1 -"
+    s = re.sub(r"^(?:\d+(?:\.\d+)*)\s*[.):\-–—]\s*", "", s).strip()
+    return s, is_md_heading, is_bold
+
+
+def _detect_topic_line(raw_line: str) -> tuple[str | None, str]:
+    """Check if raw_line starts a known topic section. Returns (topic_key, inline_content)."""
+    s = raw_line.strip()
+    if not s:
+        return None, ""
+
+    cleaned, is_md_heading, is_bold = _strip_heading_decorations(s)
+    if not cleaned:
+        return None, ""
+
+    # Pattern 1: "Label: inline content" or "Label:"
+    if ":" in cleaned:
+        left, right = cleaned.split(":", 1)
+        left_clean = left.strip().rstrip("-–—").strip()
+        if 0 < len(left_clean) <= 95:
+            matched = _match_topic_key(_normalize_label(left_clean))
+            if matched:
+                return matched, right.strip()
+
+    # Pattern 2: Heading without colon (markdown #, bold **...**, ALL CAPS, or short title without trailing period)
+    if len(cleaned) <= 85:
+        norm = _normalize_label(cleaned)
+        is_all_caps = cleaned.isupper() and any(c.isalpha() for c in cleaned)
+        looks_like_sentence = cleaned.endswith(".") or norm.startswith(_NON_HEADER_PREFIXES)
+        if is_md_heading or is_bold or is_all_caps or not looks_like_sentence:
+            matched = _match_topic_key(norm)
+            if matched:
+                return matched, ""
+
+    return None, ""
+
+
+def parse_report_text_topics(text: str) -> tuple[dict[str, str], dict[str, Any]]:
+    """Parse pasted Gemini response (JSON or topic-structured Portuguese text) into report text fields."""
+    raw = (text or "").strip()
+    if not raw:
+        return {}, {"method": "none", "matched": []}
+
+    # 1. Try JSON first if the pasted text contains a JSON object
+    try:
+        patch = _extract_json_block(raw)
+        fields: dict[str, str] = {}
+        for key, _ in REPORT_TEXT_FIELDS:
+            val = patch.get(key)
+            if val not in (None, ""):
+                fields[key] = _clean_markdown_text(str(val))
+        if fields:
+            return fields, {"method": "json", "matched": list(fields.keys())}
+    except Exception:
+        pass
+
+    # 2. Topic-based markdown/plain-text parser
+    buckets: dict[str, list[str]] = {}
+    current_key: str | None = None
+    has_explicit_estado_final = False
+
+    for raw_line in raw.splitlines():
+        stripped = raw_line.strip()
+        if re.match(r"^[-*_=]{3,}\s*$", stripped):
+            if buckets:
+                current_key = None
+            continue
+
+        topic_key, inline_val = _detect_topic_line(raw_line)
+        if topic_key == "__STOP__":
+            current_key = None
+            continue
+
+        if topic_key == "__CONCLUSAO__":
+            # Umbrella "Conclusão:" header: map to estado_final only if no explicit "Estado final" overrides it
+            if not has_explicit_estado_final:
+                current_key = "estado_final"
+                if inline_val:
+                    buckets.setdefault("estado_final", []).append(inline_val)
+            else:
+                current_key = None
+            continue
+
+        if topic_key:
+            if topic_key == "estado_final":
+                if not has_explicit_estado_final:
+                    buckets["estado_final"] = []
+                has_explicit_estado_final = True
+            current_key = topic_key
+            buckets.setdefault(current_key, [])
+            if inline_val:
+                buckets[current_key].append(inline_val)
+            continue
+
+        if current_key is not None:
+            buckets.setdefault(current_key, []).append(raw_line)
+
+    fields_out: dict[str, str] = {}
+    for key, _ in REPORT_TEXT_FIELDS:
+        lines = buckets.get(key)
+        if not lines:
+            continue
+        cleaned = _clean_markdown_text("\n".join(lines))
+        if cleaned:
+            fields_out[key] = cleaned
+
+    matched = list(fields_out.keys())
+    return fields_out, {"method": "topics" if matched else "none", "matched": matched}
+
+
+def format_report_texts_for_copy(data: dict[str, Any]) -> str:
+    """Format the 7 narrative report fields with topic headers for easy copy-paste into Gemini."""
+    blocks = []
+    for key, label in REPORT_TEXT_FIELDS:
+        val = str(data.get(key, "") or "").strip()
+        blocks.append(f"{label}:\n{val or '(vazio)'}")
+    return "\n\n".join(blocks)
+
+
+def build_report_text_prompt(data: dict[str, Any], raw_text: str = "") -> str:
+    """Build a focused prompt to improve/organize ONLY the 7 narrative report fields."""
+    source_block = raw_text.strip() if raw_text.strip() else format_report_texts_for_copy(data)
+    topics_list = "\n".join(f"- **{label}:**" for _, label in REPORT_TEXT_FIELDS)
+
+    return f"""Você é um assistente técnico especialista em relatórios de manutenção de compressores (Ingersoll Rand) em português do Brasil.
+
+Melhore a clareza, ortografia e tom técnico profissional do texto abaixo e organize-o EXCLUSIVAMENTE nestes 7 tópicos do relatório (sem inventar números de série, datas ou dados não informados):
+
+{topics_list}
+
+TEXTO / ANOTAÇÕES DO TÉCNICO:
+{source_block}
+
+REGRAS DE RESPOSTA:
+1. Retorne os 7 tópicos exatamente com os títulos acima seguidos de ":" (ex: Motivo do atendimento solicitado pelo cliente:).
+2. Não inclua dados de cliente, horários, valores ou assinaturas — somente os 7 tópicos de texto do relatório.
+3. Em "Descrição dos serviços executados", use passos numerados claros (1., 2., 3...).
+4. Escreva texto limpo, sem citações (>), sem tags (<...>) e sem formatação Markdown excessiva.
+5. Se algum tópico não tiver informação no texto acima, deixe uma frase objetiva padrão apenas quando evidente pelo contexto, ou escreva "(não informado)"."""
+
+
 def parse_gemini_response(
     response_text: str,
     current_data: dict[str, Any],
     overwrite_existing: bool = False,
 ) -> tuple[dict[str, Any], list[str]]:
-    """Parse Gemini JSON reply and merge into current_data. Returns (updated_data, changed_fields)."""
-    patch = _extract_json_block(response_text)
+    """Parse Gemini reply (JSON or topic-formatted text) and merge into current_data."""
+    try:
+        patch: dict[str, Any] = _extract_json_block(response_text)
+    except Exception:
+        topic_fields, info = parse_report_text_topics(response_text)
+        if not topic_fields:
+            raise ValueError(
+                "Não encontrei JSON nem tópicos reconhecidos do relatório no texto colado."
+            )
+        patch = topic_fields
+        _ = info
+
     updated = copy.deepcopy(current_data)
     changed: list[str] = []
 
@@ -205,7 +542,7 @@ def parse_gemini_response(
             continue
         cur_val = str(updated.get(key, "") or "").strip()
         if overwrite_existing or not cur_val:
-            updated[key] = str(new_val).strip()
+            updated[key] = _clean_markdown_text(str(new_val)) if key in REPORT_TEXT_FIELD_KEYS else str(new_val).strip()
             changed.append(key)
 
     if isinstance(patch.get("slam_respostas"), dict):
@@ -256,19 +593,12 @@ FALLBACK_MODELS = [
 ]
 
 
-def complete_with_gemini_api(
-    data: dict[str, Any],
-    api_key: str,
-    user_notes: str = "",
-    model: str = "gemini-3-flash-preview",
-    overwrite_existing: bool = False,
-) -> tuple[dict[str, Any], list[str], str]:
-    """Call Gemini REST API directly to complete missing report fields (with model fallback)."""
+def _call_gemini_rest(prompt: str, api_key: str, model: str = "gemini-3-flash-preview") -> str:
+    """Call Gemini REST API with model fallback and return raw response text."""
     key = (api_key or "").strip()
     if not key:
         raise ValueError("Informe uma Gemini API Key válida.")
 
-    prompt = build_gemini_prompt(data, user_notes=user_notes)
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.2},
@@ -295,9 +625,53 @@ def complete_with_gemini_api(
         raise RuntimeError(f"Não foi possível obter resposta da API Gemini. Último erro: {last_err}")
 
     try:
-        text = body["candidates"][0]["content"]["parts"][0]["text"]
+        return body["candidates"][0]["content"]["parts"][0]["text"]
     except (KeyError, IndexError, TypeError) as exc:
         raise RuntimeError(f"Resposta inesperada da API Gemini: {body}") from exc
 
+
+def complete_with_gemini_api(
+    data: dict[str, Any],
+    api_key: str,
+    user_notes: str = "",
+    model: str = "gemini-3-flash-preview",
+    overwrite_existing: bool = False,
+) -> tuple[dict[str, Any], list[str], str]:
+    """Call Gemini REST API directly to complete missing report fields (with model fallback)."""
+    prompt = build_gemini_prompt(data, user_notes=user_notes)
+    text = _call_gemini_rest(prompt, api_key=api_key, model=model)
     updated, changed = parse_gemini_response(text, data, overwrite_existing=overwrite_existing)
     return updated, changed, text
+
+
+def organize_report_texts_with_gemini_api(
+    raw_text: str,
+    current_data: dict[str, Any],
+    api_key: str,
+    model: str = "gemini-3-flash-preview",
+) -> tuple[dict[str, str], str]:
+    """Use Gemini REST API to rewrite/split pasted text ONLY into the 7 narrative report fields."""
+    source = (raw_text or "").strip() or format_report_texts_for_copy(current_data)
+    if not source.strip():
+        raise ValueError("Cole um texto ou preencha algum tópico antes de organizar com IA.")
+
+    keys_desc = "\n".join(f'- "{k}": {label}' for k, label in REPORT_TEXT_FIELDS)
+    prompt = f"""Você é um assistente técnico especialista em relatórios de manutenção de compressores (Ingersoll Rand) em português do Brasil.
+
+Recebi o texto/rascunho abaixo. Melhore a redação técnica e distribua o conteúdo EXCLUSIVAMENTE nos 7 campos narrativos do relatório:
+{keys_desc}
+
+TEXTO DO TÉCNICO:
+{source}
+
+INSTRUÇÕES:
+1. Não invente dados técnicos, números de série, valores ou datas não presentes no texto.
+2. Mantenha vazio ("") qualquer campo para o qual não haja informação suficiente no texto.
+3. Em "servicos_executados", organize em passos numerados claros (1., 2., 3...).
+4. Responda SOMENTE com um único bloco JSON válido contendo apenas as chaves aplicáveis dentre as 7 acima."""
+
+    text = _call_gemini_rest(prompt, api_key=api_key, model=model)
+    fields, _ = parse_report_text_topics(text)
+    if not fields:
+        raise RuntimeError("A IA não retornou campos de texto válidos para o relatório.")
+    return fields, text

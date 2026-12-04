@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import subprocess
 import time
 from pathlib import Path
 
@@ -12,12 +13,20 @@ from PIL import Image, ImageDraw
 
 from excel_engine import (
     DEFAULT_TEMPLATE,
+    TOTAL_PHOTO_SLOTS,
     build_filled_xlsm,
     empty_report_data,
     extract_report_data,
     generate_pdf,
 )
-from gemini_helper import build_gemini_prompt, find_missing_fields, parse_gemini_response
+from gemini_helper import (
+    build_gemini_prompt,
+    build_report_text_prompt,
+    find_missing_fields,
+    format_report_texts_for_copy,
+    parse_gemini_response,
+    parse_report_text_topics,
+)
 
 
 def make_test_photo_data_url(color: tuple[int, int, int], label: str) -> str:
@@ -150,6 +159,73 @@ def main() -> None:
     assert "novo_atendimento" in changed and "enviar_oficina" in changed
     assert len(find_missing_fields(data)) == 0
 
+    # Test smart topic-based paste parser (markdown/plain Gemini chat output)
+    gemini_prose = """Claro! Aqui está o relatório técnico revisado:
+
+### 1. Motivo do atendimento solicitado pelo cliente
+Manutenção preventiva programada de 4.000 horas e inspeção de vazamento.
+
+**Estado inicial da máquina:**
+Equipamento operando com gotejamento leve na válvula termostática, sem alarmes.
+
+**Diagnóstico a ser aplicado:**
+Substituir elementos filtrantes e programar troca das conexões hidráulicas.
+
+### 4. Descrição dos serviços executados
+1. Realizado bloqueio **LOTO** e despressurização.
+2. Substituídos filtro de ar, filtro de óleo e separador.
+3. Teste operacional de 30 minutos sem vazamentos.
+
+**Conclusão:**
+- **Estado final da máquina:** Compressor operando normalmente dentro dos parâmetros.
+- **Haverá novo atendimento:** Sim, retornar na próxima semana para troca das 2 conexões.
+- **Necessidade de enviar para oficina:** Não há necessidade de enviar a máquina para a oficina.
+
+**Peças aplicadas:**
+- 88171913 Filtro de ar (1x)
+---
+Se quiser alterar algo, me avise!"""
+
+    topic_fields, info = parse_report_text_topics(gemini_prose)
+    assert info["method"] == "topics", info
+    assert len(topic_fields) == 7, topic_fields
+    assert topic_fields["motivo_atendimento"].startswith("Manutenção preventiva"), topic_fields
+    assert "LOTO" in topic_fields["servicos_executados"] and "**" not in topic_fields["servicos_executados"], topic_fields
+    assert topic_fields["estado_final"] == "Compressor operando normalmente dentro dos parâmetros.", topic_fields
+    assert "próxima semana" in topic_fields["novo_atendimento"], topic_fields
+    assert topic_fields["enviar_oficina"] == "Não há necessidade de enviar a máquina para a oficina.", topic_fields
+    assert "88171913" not in topic_fields["enviar_oficina"], topic_fields
+
+    # Test parse_gemini_response fallback to topic text + overwrite_existing
+    base = empty_report_data(use_slam_defaults=True)
+    base["cliente"] = "Cliente Fixo LTDA"
+    base["motivo_atendimento"] = "rascunho antigo"
+    updated_from_topics, changed_topics = parse_gemini_response(gemini_prose, base, overwrite_existing=True)
+    assert updated_from_topics["cliente"] == "Cliente Fixo LTDA"
+    assert updated_from_topics["motivo_atendimento"] != "rascunho antigo"
+    assert len(changed_topics) == 7, changed_topics
+
+    # Test copy/prompt helpers + JSON compatibility in parse_report_text_topics
+    exported = format_report_texts_for_copy(updated_from_topics)
+    assert "Motivo do atendimento" in exported and "Descrição dos serviços executados" in exported
+    text_prompt = build_report_text_prompt(updated_from_topics)
+    assert "7 tópicos" in text_prompt
+    json_fields, json_info = parse_report_text_topics('```json\n{"estado_final": "OK", "enviar_oficina": "Não"}\n```')
+    assert json_info["method"] == "json" and json_fields["estado_final"] == "OK"
+
+    # Test cleanup of markdown blockquotes (>), HTML tags, and angle-bracket wrappers (<...>)
+    messy_angles = """**Motivo do atendimento:**
+> <Verificar vazamento de óleo>
+**Diagnóstico:**
+> Trocar mangueira com pressão > 50V e carga < 18 kg.<br>Revisar conexões.
+**Enviar para oficina:**
+> Não há necessidade <"""
+    cleaned_fields, _ = parse_report_text_topics(messy_angles)
+    assert cleaned_fields["motivo_atendimento"] == "Verificar vazamento de óleo", cleaned_fields
+    assert "> 50V" in cleaned_fields["diagnostico_aplicado"] and "< 18 kg" in cleaned_fields["diagnostico_aplicado"], cleaned_fields
+    assert "<br>" not in cleaned_fields["diagnostico_aplicado"], cleaned_fields
+    assert cleaned_fields["enviar_oficina"] == "Não há necessidade", cleaned_fields
+
     out_dir = Path("/tmp/test_rel_out")
     out_dir.mkdir(parents=True, exist_ok=True)
     xlsm_out = out_dir / "teste.xlsm"
@@ -161,6 +237,42 @@ def main() -> None:
     dt = time.time() - t0
     print(f"PDF gerado em {dt:.2f}s -> {pdf_out} ({pdf_out.stat().st_size} bytes)")
     assert pdf_out.exists() and pdf_out.stat().st_size > 20000
+
+    # Verify 6-photo (or fewer) report has 3 pages
+    info_3p = subprocess.check_output(["pdfinfo", str(pdf_out)], text=True)
+    assert "Pages:           3" in info_3p or "Pages:          3" in info_3p or any(
+        line.strip().startswith("Pages:") and line.split(":")[1].strip() == "3"
+        for line in info_3p.splitlines()
+    ), info_3p
+
+    # Verify 12-photo report (with HD photos 7..12) adds Page 2 of COMP. REL. (4 pages total)
+    assert TOTAL_PHOTO_SLOTS == 12
+    data_12 = empty_report_data()
+    assert len(data_12["fotos"]) == 12
+    for k, v in data.items():
+        if k != "fotos":
+            data_12[k] = v
+    for i in range(12):
+        im = Image.new("RGB", (1600, 1200) if i % 2 == 0 else (1200, 1600), (40 + i * 15, 90, 180))
+        draw = ImageDraw.Draw(im)
+        draw.rectangle([20, 20, im.width - 20, im.height - 20], outline=(255, 255, 255), width=8)
+        buf = io.BytesIO()
+        im.save(buf, format="JPEG", quality=88)
+        data_12["fotos"][i] = {
+            "image_data": "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii"),
+            "legenda": f"Foto HD {i + 1}",
+        }
+    pdf_12_out = out_dir / "teste_12fotos.pdf"
+    t1 = time.time()
+    generate_pdf(data_12, pdf_12_out)
+    dt12 = time.time() - t1
+    print(f"PDF 12 fotos gerado em {dt12:.2f}s -> {pdf_12_out} ({pdf_12_out.stat().st_size} bytes)")
+    assert pdf_12_out.exists() and pdf_12_out.stat().st_size > 50000
+    info_4p = subprocess.check_output(["pdfinfo", str(pdf_12_out)], text=True)
+    assert any(
+        line.strip().startswith("Pages:") and line.split(":")[1].strip() == "4"
+        for line in info_4p.splitlines()
+    ), info_4p
 
 
 if __name__ == "__main__":

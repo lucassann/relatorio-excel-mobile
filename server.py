@@ -29,10 +29,15 @@ from excel_engine import (
     generate_pdf,
 )
 from gemini_helper import (
+    REPORT_TEXT_FIELDS,
     build_gemini_prompt,
+    build_report_text_prompt,
     complete_with_gemini_api,
     find_missing_fields,
+    format_report_texts_for_copy,
+    organize_report_texts_with_gemini_api,
     parse_gemini_response,
+    parse_report_text_topics,
 )
 
 BASE_DIR = Path(__file__).parent
@@ -148,6 +153,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 "slam_questions": SLAM_QUESTIONS,
                 "lubrificantes": LUBRIFICANTES,
                 "manutencoes": MANUTENCOES,
+                "report_text_fields": [{"key": k, "label": l} for k, l in REPORT_TEXT_FIELDS],
                 "empty": empty_report_data(use_slam_defaults=True),
                 "lan_url": lan_url,
                 "server_has_gemini_key": bool(os.environ.get("GEMINI_API_KEY")),
@@ -202,6 +208,28 @@ class AppHandler(BaseHTTPRequestHandler):
                     overwrite_existing=bool(body.get("overwrite_existing", False)),
                 )
                 return self._send_json({"data": updated, "changed": changed, "raw_text": raw_text})
+
+            if path == "/api/report-texts/parse":
+                fields, info = parse_report_text_topics(body.get("text", ""))
+                return self._send_json({"fields": fields, **info})
+
+            if path == "/api/report-texts/prompt":
+                data = body.get("data") or {}
+                raw_text = body.get("raw_text", "")
+                return self._send_json({
+                    "prompt": build_report_text_prompt(data, raw_text=raw_text),
+                    "export_text": format_report_texts_for_copy(data),
+                })
+
+            if path == "/api/report-texts/organize":
+                api_key = body.get("api_key") or os.environ.get("GEMINI_API_KEY", "")
+                fields, raw_text = organize_report_texts_with_gemini_api(
+                    body.get("raw_text", ""),
+                    body.get("data") or {},
+                    api_key=api_key,
+                    model=body.get("model") or os.environ.get("GEMINI_MODEL") or "gemini-3-flash-preview",
+                )
+                return self._send_json({"fields": fields, "matched": list(fields.keys()), "raw_text": raw_text})
 
             if path == "/api/drafts":
                 drafts = load_drafts()
