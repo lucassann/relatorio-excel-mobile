@@ -18,10 +18,161 @@ const TAB_ORDER = ["tab-cliente", "tab-slam", "tab-diag", "tab-horas", "tab-comp
 let state = null;
 let schema = null;
 let lastPdfBlob = null;
+let lastPdfUrl = null;
 let lastPdfName = "Relatorio.pdf";
+let currentDraftId = null;
 let sigPads = {};
 let extraFotosExpanded = false;
 let _saveTimer = null;
+const photoLoadingSlots = new Set();
+
+const FIELD_TAB_MAP = {
+  numero_atividade: "tab-cliente",
+  data: "tab-cliente",
+  numero_visita: "tab-cliente",
+  tipo_servico: "tab-cliente",
+  tipo_cobranca: "tab-cliente",
+  prioridade: "tab-cliente",
+  cliente: "tab-cliente",
+  contato: "tab-cliente",
+  depto: "tab-cliente",
+  email: "tab-cliente",
+  tel_comercial: "tab-cliente",
+  tel_celular: "tab-cliente",
+  endereco: "tab-cliente",
+  cnpj: "tab-cliente",
+  cod_produto: "tab-cliente",
+  modelo: "tab-cliente",
+  serie: "tab-cliente",
+  lubrificante: "tab-cliente",
+  vazao_cfm: "tab-cliente",
+  pressao: "tab-cliente",
+  hrs_totais: "tab-cliente",
+  manutencao_realizada: "tab-cliente",
+  hrs_ano: "tab-cliente",
+  potencia: "tab-cliente",
+  hrs_carga: "tab-cliente",
+  slam_loto_padrao: "tab-slam",
+  slam_respostas: "tab-slam",
+  horas_estimadas_retorno: "tab-diag",
+  motivo_atendimento: "tab-diag",
+  estado_inicial: "tab-diag",
+  diagnostico_aplicado: "tab-diag",
+  servicos_executados: "tab-diag",
+  horarios: "tab-horas",
+  estado_final: "tab-comp",
+  novo_atendimento: "tab-comp",
+  enviar_oficina: "tab-comp",
+  nome_cliente: "tab-fim",
+  nome_tecnico: "tab-fim",
+};
+
+function loadSavedTech() {
+  try {
+    return JSON.parse(localStorage.getItem(TECH_KEY) || "null");
+  } catch {
+    return null;
+  }
+}
+
+function stripBinaryFields(data) {
+  const clean = {};
+  for (const [k, v] of Object.entries(data || {})) {
+    if (k === "assinatura_cliente" || k === "assinatura_tecnico") continue;
+    if (k === "fotos") {
+      clean.fotos = (Array.isArray(v) ? v : []).map((f, idx) => ({
+        slot: idx + 1,
+        tem_foto: Boolean(f?.image_data),
+        legenda: f?.legenda || "",
+      }));
+      continue;
+    }
+    clean[k] = v;
+  }
+  return clean;
+}
+
+function mergePatchedState(base, patched) {
+  if (!patched || typeof patched !== "object") return base;
+  return {
+    ...patched,
+    fotos: base.fotos,
+    assinatura_cliente: base.assinatura_cliente,
+    assinatura_tecnico: base.assinatura_tecnico,
+  };
+}
+
+function formatCnpj(raw) {
+  const d = String(raw || "").replace(/\D/g, "").slice(0, 14);
+  if (d.length <= 2) return d;
+  if (d.length <= 5) return `${d.slice(0, 2)}.${d.slice(2)}`;
+  if (d.length <= 8) return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5)}`;
+  if (d.length <= 12) return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8)}`;
+  return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
+}
+
+function formatPhone(raw) {
+  const d = String(raw || "").replace(/\D/g, "").slice(0, 11);
+  if (d.length <= 2) return d ? `(${d}` : "";
+  if (d.length <= 6) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
+  if (d.length <= 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+}
+
+function parseLocaleNumber(val) {
+  if (val === null || val === undefined) return 0;
+  const s = String(val).trim().replace(",", ".");
+  if (!s) return 0;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function parseHhmmToHours(val) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(val || "").trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const mn = Number(m[2]);
+  if (h < 0 || h > 24 || mn < 0 || mn >= 60) return null;
+  return h + mn / 60;
+}
+
+function calcElapsedHours(startStr, endStr) {
+  const a = parseHhmmToHours(startStr);
+  const b = parseHhmmToHours(endStr);
+  if (a === null || b === null) return 0;
+  let diff = b - a;
+  if (diff < 0) diff += 24;
+  return diff;
+}
+
+function formatHoursPt(val) {
+  return `${val.toFixed(2).replace(".", ",")} h`;
+}
+
+function formatBrl(val) {
+  return val.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+}
+
+function emptyHorarioRow(dateStr) {
+  return {
+    data: dateStr || new Date().toISOString().slice(0, 10),
+    km_ida: "",
+    km_volta: "",
+    ida_extra_saida: "",
+    ida_extra_chegada: "",
+    ida_norm_saida: "",
+    ida_norm_chegada: "",
+    exec_norm_inicio: "",
+    exec_norm_termino: "",
+    exec_extra_inicio: "",
+    exec_extra_termino: "",
+    volta_norm_saida: "",
+    volta_norm_chegada: "",
+    volta_extra_saida: "",
+    volta_extra_chegada: "",
+    ad_noturno: "",
+  };
+}
 
 function openAppDb() {
   return new Promise((resolve, reject) => {
@@ -88,6 +239,7 @@ function showToast(msg, ms = 2600) {
 
 function saveLocal(immediate = false) {
   refreshMissingCount();
+  updateHorasResumo();
   const persist = async () => {
     const ok = await idbSet(STORAGE_KEY, state);
     if (!ok) {
@@ -114,7 +266,14 @@ async function apiPost(url, body) {
   });
   if (!res.ok) {
     const txt = await res.text();
-    throw new Error(txt || `Erro HTTP ${res.status}`);
+    let msg = txt || `Erro HTTP ${res.status}`;
+    try {
+      const parsed = JSON.parse(txt);
+      if (parsed && typeof parsed.error === "string" && parsed.error.trim()) {
+        msg = parsed.error;
+      }
+    } catch {}
+    throw new Error(msg);
   }
   return res;
 }
@@ -162,11 +321,67 @@ function populateSelects() {
   });
 }
 
+function syncQuickChips() {
+  $$("[data-quick-field]").forEach((chip) => {
+    const field = chip.dataset.quickField;
+    const val = chip.dataset.quickVal;
+    const active = (state?.[field] || "").trim().toLowerCase() === val.toLowerCase();
+    chip.classList.toggle("active", active);
+  });
+}
+
+function updateHorasResumo() {
+  const card = $("#horas-resumo-card");
+  if (!card || !state) return;
+  const list = state.horarios || [];
+  let sumKm = 0;
+  let dNorm = 0;
+  let dExtra = 0;
+  let eNorm = 0;
+  let eExtra = 0;
+  let adNot = 0;
+
+  list.forEach((h) => {
+    sumKm += parseLocaleNumber(h.km_ida) + parseLocaleNumber(h.km_volta);
+    dNorm += calcElapsedHours(h.ida_norm_saida, h.ida_norm_chegada) + calcElapsedHours(h.volta_norm_saida, h.volta_norm_chegada);
+    dExtra += calcElapsedHours(h.ida_extra_saida, h.ida_extra_chegada) + calcElapsedHours(h.volta_extra_saida, h.volta_extra_chegada);
+    eNorm += calcElapsedHours(h.exec_norm_inicio, h.exec_norm_termino);
+    eExtra += calcElapsedHours(h.exec_extra_inicio, h.exec_extra_termino);
+    adNot += parseLocaleNumber(h.ad_noturno);
+  });
+
+  const desp = state.despesas || {};
+  let totalDesp =
+    parseLocaleNumber(desp.passagem_aerea) +
+    parseLocaleNumber(desp.hotel) +
+    parseLocaleNumber(desp.aluguel) +
+    parseLocaleNumber(desp.taxi) +
+    parseLocaleNumber(desp.refeicao) +
+    parseLocaleNumber(desp.pedagio);
+  (desp.outros || []).forEach((it) => {
+    totalDesp += parseLocaleNumber(it?.valor);
+  });
+
+  $("#resumo-dias-pill").textContent = `${list.length} ${list.length === 1 ? "dia" : "dias"}`;
+  $("#sum-km").textContent = `${Number.isInteger(sumKm) ? sumKm : sumKm.toFixed(1).replace(".", ",")} km`;
+  $("#sum-desloc").textContent = formatHoursPt(dNorm + dExtra);
+  $("#sum-exec").textContent = formatHoursPt(eNorm + eExtra);
+  $("#sum-desp").textContent = formatBrl(totalDesp);
+  $("#sum-breakdown").textContent =
+    `Desloc. Normal: ${formatHoursPt(dNorm)} • Extra: ${formatHoursPt(dExtra)} | ` +
+    `Exec. Normal: ${formatHoursPt(eNorm)} • Extra: ${formatHoursPt(eExtra)} | ` +
+    `Ad. Not.: ${formatHoursPt(adNot)}`;
+}
+
 function syncFieldsToUI() {
   $$("[data-field]").forEach((el) => {
     const k = el.dataset.field;
-    el.value = state[k] ?? "";
+    let val = state[k] ?? "";
+    if (el.dataset.mask === "cnpj") val = formatCnpj(val);
+    else if (el.dataset.mask === "phone") val = formatPhone(val);
+    el.value = val;
   });
+  syncQuickChips();
 
   // Lubricant select + custom
   const lub = state.lubrificante || "";
@@ -202,6 +417,7 @@ function syncFieldsToUI() {
   sigPads.cliente?.loadDataUrl(state.assinatura_cliente || "");
   sigPads.tecnico?.loadDataUrl(state.assinatura_tecnico || "");
   refreshMissingCount();
+  updateHorasResumo();
 }
 
 function renderSlamQuestions() {
@@ -216,17 +432,18 @@ function renderSlamQuestions() {
   Object.entries(groups).forEach(([secName, items]) => {
     const card = document.createElement("div");
     card.className = "card";
-    card.innerHTML = `<h3 class="card-title">${secName}</h3>`;
+    card.innerHTML = `<h3 class="card-title">${escapeHtml(secName)}</h3>`;
     items.forEach((q) => {
       const val = (state.slam_respostas && state.slam_respostas[q.id]) || "";
       const row = document.createElement("div");
       row.className = "slam-item";
+      row.dataset.slamRow = q.id;
       row.innerHTML = `
-        <div class="slam-q"><strong>${q.num}</strong>${q.text}</div>
+        <div class="slam-q"><strong>${escapeHtml(q.num)}</strong>${escapeHtml(q.text)}</div>
         <div class="seg-group">
-          <button type="button" class="seg-btn ${val === "NA" ? "active-NA" : ""}" data-qid="${q.id}" data-ans="NA">NA</button>
-          <button type="button" class="seg-btn ${val === "SIM" ? "active-SIM" : ""}" data-qid="${q.id}" data-ans="SIM">SIM</button>
-          <button type="button" class="seg-btn ${val === "NAO" ? "active-NAO" : ""}" data-qid="${q.id}" data-ans="NAO">NÃO</button>
+          <button type="button" class="seg-btn ${val === "NA" ? "active-NA" : ""}" data-qid="${escapeHtml(q.id)}" data-ans="NA">NA</button>
+          <button type="button" class="seg-btn ${val === "SIM" ? "active-SIM" : ""}" data-qid="${escapeHtml(q.id)}" data-ans="SIM">SIM</button>
+          <button type="button" class="seg-btn ${val === "NAO" ? "active-NAO" : ""}" data-qid="${escapeHtml(q.id)}" data-ans="NAO">NÃO</button>
         </div>
       `;
       card.appendChild(row);
@@ -239,9 +456,17 @@ function renderSlamQuestions() {
       const qid = btn.dataset.qid;
       const ans = btn.dataset.ans;
       state.slam_respostas = state.slam_respostas || {};
-      state.slam_respostas[qid] = state.slam_respostas[qid] === ans ? "" : ans;
+      const next = state.slam_respostas[qid] === ans ? "" : ans;
+      state.slam_respostas[qid] = next;
+      const group = btn.closest(".seg-group");
+      if (group) {
+        $$(".seg-btn", group).forEach((b) => {
+          b.classList.toggle("active-NA", b.dataset.ans === "NA" && next === "NA");
+          b.classList.toggle("active-SIM", b.dataset.ans === "SIM" && next === "SIM");
+          b.classList.toggle("active-NAO", b.dataset.ans === "NAO" && next === "NAO");
+        });
+      }
       saveLocal();
-      renderSlamQuestions();
     });
   });
 }
@@ -261,10 +486,12 @@ function renderPecas(listKey, selector) {
       <div class="parts-grid">
         <div class="field"><label>Nº Peça</label><input type="text" data-k="codigo" value="${escapeHtml(item.codigo || "")}" placeholder="Código" /></div>
         <div class="field"><label>Descrição</label><input type="text" data-k="descricao" value="${escapeHtml(item.descricao || "")}" placeholder="Descrição" /></div>
-        <div class="field"><label>Qtd</label><input type="number" data-k="qtd" value="${escapeHtml(item.qtd || "")}" placeholder="1" /></div>
+        <div class="field"><label>Qtd</label><input type="number" step="any" inputmode="decimal" data-k="qtd" value="${escapeHtml(item.qtd || "")}" placeholder="1" /></div>
       </div>
     `;
     $("[data-del]", div).addEventListener("click", () => {
+      const hasData = (item.codigo || "").trim() || (item.descricao || "").trim();
+      if (hasData && !confirm(`Remover a Peça #${idx + 1}${item.descricao ? ` (${item.descricao})` : ""}?`)) return;
       state[listKey].splice(idx, 1);
       saveLocal();
       renderPecas(listKey, selector);
@@ -286,6 +513,10 @@ function renderHorarios() {
   list.forEach((h, idx) => {
     const div = document.createElement("div");
     div.className = "item-row";
+    const hasExtras = Boolean(
+      h.ida_extra_saida || h.ida_extra_chegada || h.exec_extra_inicio ||
+      h.exec_extra_termino || h.volta_extra_saida || h.volta_extra_chegada || h.ad_noturno
+    );
     div.innerHTML = `
       <div class="item-row-head">
         <span>Dia #${idx + 1}</span>
@@ -293,8 +524,8 @@ function renderHorarios() {
       </div>
       <div class="grid-3">
         <div class="field"><label>Data</label><input type="date" data-hk="data" value="${escapeHtml(h.data || "")}" /></div>
-        <div class="field"><label>KM Ida</label><input type="number" step="0.1" data-hk="km_ida" value="${escapeHtml(h.km_ida || "")}" placeholder="0" /></div>
-        <div class="field"><label>KM Volta</label><input type="number" step="0.1" data-hk="km_volta" value="${escapeHtml(h.km_volta || "")}" placeholder="0" /></div>
+        <div class="field"><label>KM Ida</label><input type="number" step="0.1" inputmode="decimal" data-hk="km_ida" value="${escapeHtml(h.km_ida || "")}" placeholder="0" /></div>
+        <div class="field"><label>KM Volta</label><input type="number" step="0.1" inputmode="decimal" data-hk="km_volta" value="${escapeHtml(h.km_volta || "")}" placeholder="0" /></div>
       </div>
       <div class="time-grid">
         <div class="field"><label>Ida Normal Saída</label><input type="time" data-hk="ida_norm_saida" value="${escapeHtml(h.ida_norm_saida || "")}" /></div>
@@ -304,7 +535,7 @@ function renderHorarios() {
         <div class="field"><label>Volta Normal Saída</label><input type="time" data-hk="volta_norm_saida" value="${escapeHtml(h.volta_norm_saida || "")}" /></div>
         <div class="field"><label>Volta Normal Chegada</label><input type="time" data-hk="volta_norm_chegada" value="${escapeHtml(h.volta_norm_chegada || "")}" /></div>
       </div>
-      <details style="margin-top:6px;">
+      <details style="margin-top:6px;" ${hasExtras ? "open" : ""}>
         <summary style="font-size:12px;font-weight:600;color:#2563eb;cursor:pointer;">+ Horários Extras e Ad. Noturno (se houver)</summary>
         <div class="time-grid" style="margin-top:8px;">
           <div class="field"><label>Ida Extra Saída</label><input type="time" data-hk="ida_extra_saida" value="${escapeHtml(h.ida_extra_saida || "")}" /></div>
@@ -313,13 +544,14 @@ function renderHorarios() {
           <div class="field"><label>Exec. Extra Término</label><input type="time" data-hk="exec_extra_termino" value="${escapeHtml(h.exec_extra_termino || "")}" /></div>
           <div class="field"><label>Volta Extra Saída</label><input type="time" data-hk="volta_extra_saida" value="${escapeHtml(h.volta_extra_saida || "")}" /></div>
           <div class="field"><label>Volta Extra Chegada</label><input type="time" data-hk="volta_extra_chegada" value="${escapeHtml(h.volta_extra_chegada || "")}" /></div>
-          <div class="field"><label>Ad. Noturno (hrs)</label><input type="number" step="0.5" data-hk="ad_noturno" value="${escapeHtml(h.ad_noturno || "")}" placeholder="0" /></div>
+          <div class="field"><label>Ad. Noturno (hrs)</label><input type="number" step="0.5" inputmode="decimal" data-hk="ad_noturno" value="${escapeHtml(h.ad_noturno || "")}" placeholder="0" /></div>
         </div>
       </details>
     `;
     const delBtn = $("[data-del]", div);
     if (delBtn) {
       delBtn.addEventListener("click", () => {
+        if (!confirm(`Remover o Dia #${idx + 1}?`)) return;
         state.horarios.splice(idx, 1);
         saveLocal();
         renderHorarios();
@@ -350,7 +582,7 @@ function renderOutrosDesp() {
     row.className = "grid-2";
     row.innerHTML = `
       <div class="field"><input type="text" data-ok="descricao" value="${escapeHtml(it.descricao || "")}" placeholder="Descrição ${idx + 1}" /></div>
-      <div class="field"><input type="number" step="0.01" data-ok="valor" value="${escapeHtml(it.valor || "")}" placeholder="Valor R$" /></div>
+      <div class="field"><input type="number" step="0.01" inputmode="decimal" data-ok="valor" value="${escapeHtml(it.valor || "")}" placeholder="Valor R$" /></div>
     `;
     $$("[data-ok]", row).forEach((inp) => {
       inp.addEventListener("input", () => {
@@ -381,6 +613,8 @@ function renderLiberacoes() {
       </div>
     `;
     $("[data-del]", div).addEventListener("click", () => {
+      const hasData = (it.descricao || "").trim() || it.hora_inicio || it.hora_termino;
+      if (hasData && !confirm(`Remover a Liberação #${idx + 1}?`)) return;
       state.liberacoes.splice(idx, 1);
       saveLocal();
       renderLiberacoes();
@@ -422,41 +656,168 @@ function compressPhotoFile(file) {
   });
 }
 
+function rotatePhotoDataUrl(dataUrl) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const cv = document.createElement("canvas");
+      cv.width = img.height;
+      cv.height = img.width;
+      const ctx = cv.getContext("2d");
+      ctx.translate(cv.width / 2, cv.height / 2);
+      ctx.rotate(Math.PI / 2);
+      ctx.drawImage(img, -img.width / 2, -img.height / 2);
+      resolve(cv.toDataURL("image/jpeg", 0.9));
+    };
+    img.onerror = reject;
+    img.src = dataUrl;
+  });
+}
+
+function updateFotosCountBadge() {
+  const pill = $("#fotos-count-pill");
+  if (!pill || !state?.fotos) return;
+  const count = state.fotos.filter((f) => Boolean(f?.image_data)).length;
+  pill.textContent = `${count} / ${TOTAL_PHOTO_SLOTS}`;
+  pill.classList.toggle("detected", count > 0);
+}
+
+function updatePhotoSlot(idx) {
+  const existing = $(`[data-photo-slot="${idx}"]`);
+  if (!existing) {
+    renderFotos();
+    return;
+  }
+  const f = state.fotos[idx] || { image_data: "", legenda: "" };
+  existing.replaceWith(createPhotoCard(f, idx));
+  updateFotosCountBadge();
+}
+
+function updateExtraPanelVisibility() {
+  const extraPanel = $("#fotos-extra-panel");
+  const toggleBtn = $("#btn-toggle-extra-fotos");
+  if (!extraPanel || !toggleBtn) return;
+  extraPanel.style.display = extraFotosExpanded ? "block" : "none";
+  toggleBtn.textContent = extraFotosExpanded
+    ? "▲ Ocultar fotos extras (Página 2: Fotos 7 a 12)"
+    : "➕ Adicionar fotos extras (Página 2: Fotos 7 a 12)";
+}
+
+async function handleMultiPhotoFiles(fileList) {
+  const files = Array.from(fileList || []).filter((f) => f && f.type.startsWith("image/"));
+  if (!files.length) return;
+  normalizeFotos();
+  const emptyIndices = [];
+  for (let i = 0; i < TOTAL_PHOTO_SLOTS; i++) {
+    if (!state.fotos[i].image_data) emptyIndices.push(i);
+  }
+  if (!emptyIndices.length) {
+    showToast("Todos os 12 slots de foto já estão preenchidos.");
+    return;
+  }
+  const countToLoad = Math.min(files.length, emptyIndices.length);
+  const targetSlots = emptyIndices.slice(0, countToLoad);
+  if (targetSlots.some((i) => i >= 6)) {
+    extraFotosExpanded = true;
+    updateExtraPanelVisibility();
+  }
+  targetSlots.forEach((slotIdx) => {
+    photoLoadingSlots.add(slotIdx);
+    updatePhotoSlot(slotIdx);
+  });
+
+  let loaded = 0;
+  let failed = 0;
+  for (let j = 0; j < countToLoad; j++) {
+    const slotIdx = targetSlots[j];
+    try {
+      state.fotos[slotIdx].image_data = await compressPhotoFile(files[j]);
+      loaded += 1;
+    } catch {
+      failed += 1;
+    } finally {
+      photoLoadingSlots.delete(slotIdx);
+      updatePhotoSlot(slotIdx);
+    }
+  }
+  saveLocal(true);
+  const skipped = files.length - countToLoad;
+  if (failed) {
+    showToast(`${loaded} foto(s) adicionada(s), ${failed} falha(s).`);
+  } else if (skipped > 0) {
+    showToast(`${loaded} foto(s) adicionada(s). ${skipped} não coube(ram) no limite de 12.`);
+  } else {
+    showToast(`${loaded} foto(s) adicionada(s)!`);
+  }
+}
+
 function createPhotoCard(f, idx) {
+  const isLoading = photoLoadingSlots.has(idx);
   const card = document.createElement("div");
   card.className = "photo-card";
+  card.dataset.photoSlot = String(idx);
   card.innerHTML = `
     <div class="item-row-head">
       <span>Foto ${idx + 1}</span>
-      ${f.image_data ? `<button type="button" class="btn btn-sm btn-outline" data-rem="${idx}">Remover</button>` : ""}
+      <div class="photo-head-actions">
+        ${f.image_data ? `<button type="button" class="btn btn-sm btn-outline" data-rot="${idx}" title="Girar 90°" ${isLoading ? "disabled" : ""}>↻ 90°</button>` : ""}
+        ${f.image_data ? `<button type="button" class="btn btn-sm btn-outline" data-rem="${idx}" title="Remover foto" ${isLoading ? "disabled" : ""}>Remover</button>` : ""}
+      </div>
     </div>
-    ${
-      f.image_data
-        ? `<img class="photo-preview" src="${f.image_data}" alt="Foto ${idx + 1}" />`
-        : `<div class="photo-placeholder">Sem foto</div>`
-    }
+    <div class="photo-media">
+      ${
+        f.image_data
+          ? `<img class="photo-preview" src="${f.image_data}" alt="Foto ${idx + 1}" />`
+          : `<div class="photo-placeholder">Sem foto</div>`
+      }
+      ${isLoading ? `<div class="photo-loading">⏳ Processando...</div>` : ""}
+    </div>
     <input type="file" accept="image/*" style="display:none;" id="foto-input-${idx}" />
-    <button type="button" class="btn btn-sm btn-outline" style="width:100%;margin-bottom:8px;" data-pick="${idx}">📷 Tirar / Escolher Foto</button>
+    <div class="photo-actions">
+      <button type="button" class="btn btn-sm btn-outline" data-pick="${idx}" ${isLoading ? "disabled" : ""}>📷 ${f.image_data ? "Trocar" : "Tirar / Escolher"}</button>
+    </div>
     <input type="text" data-cap="${idx}" value="${escapeHtml(f.legenda || "")}" placeholder="Legenda da foto ${idx + 1}" />
   `;
   $(`[data-pick="${idx}"]`, card).addEventListener("click", () => $(`#foto-input-${idx}`, card).click());
   $(`#foto-input-${idx}`, card).addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    photoLoadingSlots.add(idx);
+    updatePhotoSlot(idx);
     try {
       state.fotos[idx].image_data = await compressPhotoFile(file);
       saveLocal(true);
-      renderFotos();
     } catch {
       showToast("Não foi possível carregar a imagem.");
+    } finally {
+      photoLoadingSlots.delete(idx);
+      updatePhotoSlot(idx);
     }
   });
+  const rotBtn = $(`[data-rot="${idx}"]`, card);
+  if (rotBtn) {
+    rotBtn.addEventListener("click", async () => {
+      if (!state.fotos[idx].image_data) return;
+      photoLoadingSlots.add(idx);
+      updatePhotoSlot(idx);
+      try {
+        state.fotos[idx].image_data = await rotatePhotoDataUrl(state.fotos[idx].image_data);
+        saveLocal(true);
+      } catch {
+        showToast("Não foi possível girar a imagem.");
+      } finally {
+        photoLoadingSlots.delete(idx);
+        updatePhotoSlot(idx);
+      }
+    });
+  }
   const remBtn = $(`[data-rem="${idx}"]`, card);
   if (remBtn) {
     remBtn.addEventListener("click", () => {
+      if (!confirm(`Remover a Foto ${idx + 1}?`)) return;
       state.fotos[idx].image_data = "";
       saveLocal(true);
-      renderFotos();
+      updatePhotoSlot(idx);
     });
   }
   $(`[data-cap="${idx}"]`, card).addEventListener("input", (e) => {
@@ -470,8 +831,6 @@ function renderFotos() {
   normalizeFotos();
   const root = $("#fotos-grid");
   const extraRoot = $("#fotos-extra-grid");
-  const extraPanel = $("#fotos-extra-panel");
-  const toggleBtn = $("#btn-toggle-extra-fotos");
   root.innerHTML = "";
   extraRoot.innerHTML = "";
 
@@ -482,10 +841,8 @@ function renderFotos() {
   if (hasAnyExtra) extraFotosExpanded = true;
 
   extraFotos.forEach((f, offset) => extraRoot.appendChild(createPhotoCard(f, 6 + offset)));
-  extraPanel.style.display = extraFotosExpanded ? "block" : "none";
-  toggleBtn.textContent = extraFotosExpanded
-    ? "▲ Ocultar fotos extras (Página 2: Fotos 7 a 12)"
-    : "➕ Adicionar fotos extras (Página 2: Fotos 7 a 12)";
+  updateExtraPanelVisibility();
+  updateFotosCountBadge();
 }
 
 function setupSignaturePad(canvasId, stateKey) {
@@ -572,25 +929,92 @@ function escapeHtml(s) {
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
-async function refreshMissingCount() {
-  if (!state) return;
-  try {
-    const res = await apiPost("/api/missing", { data: state });
-    const { missing } = await res.json();
-    const badge = $("#missing-badge");
+function computeMissingFields(data) {
+  const missing = [];
+  const defs = schema?.missing_fields || [];
+  defs.forEach(({ field, label }) => {
+    const val = String(data?.[field] ?? "").trim();
+    if (!val) missing.push({ field, label });
+  });
+
+  const respostas = data?.slam_respostas || {};
+  const slamEmpty = (schema?.slam_questions || [])
+    .filter((q) => !String(respostas[q.id] ?? "").trim())
+    .map((q) => q.id);
+  if (slamEmpty.length) {
+    const preview = slamEmpty.slice(0, 6).join(", ");
+    missing.push({
+      field: "slam_respostas",
+      label: `Checklist SLAM TOOL (${slamEmpty.length} perguntas sem resposta: ${preview}${slamEmpty.length > 6 ? "..." : ""})`,
+    });
+  }
+
+  const horarios = data?.horarios || [];
+  const hasExec = horarios.some((h) => h?.exec_norm_inicio || h?.exec_extra_inicio);
+  if (!hasExec) {
+    missing.push({
+      field: "horarios",
+      label: "Horários de deslocamento / execução (aba REL.)",
+    });
+  }
+  return missing;
+}
+
+function jumpToMissingField(field) {
+  const tabId = FIELD_TAB_MAP[field] || "tab-cliente";
+  switchTab(tabId);
+  requestAnimationFrame(() => {
+    let target = null;
+    if (field === "slam_respostas") {
+      const respostas = state?.slam_respostas || {};
+      const firstEmpty = (schema?.slam_questions || []).find((q) => !String(respostas[q.id] ?? "").trim());
+      target = firstEmpty ? $(`[data-slam-row="${firstEmpty.id}"]`) : $("#slam-sections-container");
+    } else if (field === "slam_loto_padrao") {
+      target = $("[data-loto]");
+    } else if (field === "horarios") {
+      target = $("#horarios-list [data-hk='exec_norm_inicio']") || $("#horarios-list");
+    } else if (field === "lubrificante") {
+      target = $("#sel-lubrificante");
+    } else {
+      target = $(`[data-field="${field}"]`);
+    }
+    if (!target) return;
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    target.classList.remove("field-highlight");
+    void target.offsetWidth;
+    target.classList.add("field-highlight");
+    setTimeout(() => target.classList.remove("field-highlight"), 2300);
+    if (typeof target.focus === "function" && ["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName)) {
+      target.focus({ preventScroll: true });
+    }
+  });
+}
+
+function refreshMissingCount() {
+  if (!state || !schema) return;
+  const missing = computeMissingFields(state);
+  const badge = $("#missing-badge");
+  if (badge) {
     badge.textContent = missing.length ? `${missing.length} pendentes` : "Tudo pronto";
     badge.classList.toggle("ok", missing.length === 0);
-
-    const ul = $("#missing-list-preview");
-    ul.innerHTML = missing.length
-      ? missing.map((m) => `<li>${escapeHtml(m.label)}</li>`).join("")
-      : '<li style="color:#15803d;">Todos os campos principais foram preenchidos!</li>';
-  } catch (e) {
-    console.warn(e);
   }
+
+  const ul = $("#missing-list-preview");
+  if (!ul) return;
+  if (!missing.length) {
+    ul.innerHTML = '<li style="color:#15803d;">Todos os campos principais foram preenchidos!</li>';
+    return;
+  }
+  ul.innerHTML = missing
+    .map((m) => `<li class="missing-link" data-jump-field="${escapeHtml(m.field)}">${escapeHtml(m.label)}</li>`)
+    .join("");
+  $$("[data-jump-field]", ul).forEach((li) => {
+    li.addEventListener("click", () => jumpToMissingField(li.dataset.jumpField));
+  });
 }
 
 function openModal(id) {
@@ -609,25 +1033,31 @@ async function loadDraftsModal() {
   drafts.forEach((d) => {
     const row = document.createElement("div");
     row.className = "item-row";
+    const isCurrent = currentDraftId && currentDraftId === d.id;
     row.innerHTML = `
       <div class="item-row-head">
-        <span>${escapeHtml(d.title)}</span>
+        <span>${escapeHtml(d.title)}${isCurrent ? '<span class="badge-tag">Aberto</span>' : ""}</span>
         <div style="display:flex;gap:6px;">
-          <button type="button" class="btn btn-sm btn-accent" data-open="${d.id}">Abrir</button>
-          <button type="button" class="btn btn-sm btn-outline" data-del="${d.id}">🗑️</button>
+          <button type="button" class="btn btn-sm btn-accent" data-open="${escapeHtml(d.id)}">Abrir</button>
+          <button type="button" class="btn btn-sm btn-outline" data-del="${escapeHtml(d.id)}">🗑️</button>
         </div>
       </div>
       <div class="hint" style="margin:0;">${escapeHtml(d.updated_at || "")}</div>
     `;
     $("[data-open]", row).addEventListener("click", () => {
       state = d.data;
+      currentDraftId = d.id;
+      extraFotosExpanded = false;
+      normalizeFotos();
       saveLocal();
       syncFieldsToUI();
       closeModal("modal-menu");
       showToast("Rascunho carregado!");
     });
     $("[data-del]", row).addEventListener("click", async () => {
-      await fetch(`/api/drafts/${d.id}`, { method: "DELETE" });
+      if (!confirm(`Excluir o rascunho "${d.title}"?`)) return;
+      await fetch(`/api/drafts/${encodeURIComponent(d.id)}`, { method: "DELETE" });
+      if (currentDraftId === d.id) currentDraftId = null;
       loadDraftsModal();
     });
     root.appendChild(row);
@@ -773,6 +1203,7 @@ function renderClientesModal() {
       showToast(eqCount ? `Cliente carregado! (${eqCount} equip. salvo(s) para ele)` : "Dados do cliente carregados!");
     });
     $("[data-del]", row).addEventListener("click", () => {
+      if (!confirm(`Remover o cliente "${c.cliente || "Sem nome"}" dos salvos?`)) return;
       list.splice(idx, 1);
       persistCatalog(list, null);
       renderClientesModal();
@@ -831,6 +1262,7 @@ function renderEquipamentosModal() {
       showToast("Dados do equipamento carregados!");
     });
     $("[data-del]", row).addEventListener("click", () => {
+      if (!confirm(`Remover o equipamento "${title}" dos salvos?`)) return;
       list.splice(idx, 1);
       persistCatalog(null, list);
       renderEquipamentosModal();
@@ -1004,16 +1436,24 @@ async function generatePdf() {
   const btn = $("#btn-gerar-pdf");
   const orig = btn.textContent;
   btn.disabled = true;
+  const startedAt = Date.now();
+  const timer = setInterval(() => {
+    const secs = Math.floor((Date.now() - startedAt) / 1000);
+    btn.textContent = `⏳ Gerando PDF (layout original)... ${secs}s`;
+  }, 1000);
   btn.textContent = "⏳ Gerando PDF (layout original)...";
   try {
     const res = await apiPost("/api/export/pdf", { data: state });
     lastPdfBlob = await res.blob();
     const num = (state.numero_atividade || "Relatorio").replace(/[^A-Za-z0-9_-]+/g, "_");
     lastPdfName = `Relatorio_${num}.pdf`;
-    const url = URL.createObjectURL(lastPdfBlob);
-    $("#pdf-preview-frame").src = url;
-    $("#pdf-download-link").href = url;
+    if (lastPdfUrl) URL.revokeObjectURL(lastPdfUrl);
+    lastPdfUrl = URL.createObjectURL(lastPdfBlob);
+    $("#pdf-preview-frame").src = lastPdfUrl;
+    $("#pdf-download-link").href = lastPdfUrl;
     $("#pdf-download-link").download = lastPdfName;
+    const openLink = $("#pdf-open-link");
+    if (openLink) openLink.href = lastPdfUrl;
     $("#pdf-result-box").style.display = "block";
     if (navigator.canShare && navigator.canShare({ files: [new File([lastPdfBlob], lastPdfName, { type: "application/pdf" })] })) {
       $("#btn-compartilhar-pdf").style.display = "inline-flex";
@@ -1022,6 +1462,7 @@ async function generatePdf() {
   } catch (e) {
     alert("Erro ao gerar PDF: " + e.message);
   } finally {
+    clearInterval(timer);
     btn.disabled = false;
     btn.textContent = orig;
   }
@@ -1048,9 +1489,9 @@ async function init() {
   }
   state = savedState || schema.empty;
   normalizeFotos();
-  const savedTech = JSON.parse(localStorage.getItem(TECH_KEY) || "null");
-  if (!state.nome_tecnico && savedTech?.nome_tecnico) state.nome_tecnico = savedTech.nome_tecnico;
-  if (!state.assinatura_tecnico && savedTech?.assinatura_tecnico) state.assinatura_tecnico = savedTech.assinatura_tecnico;
+  const initialTech = loadSavedTech();
+  if (!state.nome_tecnico && initialTech?.nome_tecnico) state.nome_tecnico = initialTech.nome_tecnico;
+  if (!state.assinatura_tecnico && initialTech?.assinatura_tecnico) state.assinatura_tecnico = initialTech.assinatura_tecnico;
 
   $("#gemini-api-key").value = localStorage.getItem(APIKEY_KEY) || "";
   if (schema.server_has_gemini_key) {
@@ -1076,11 +1517,29 @@ async function init() {
     else generatePdf();
   });
 
-  // Simple field bindings
+  // Simple field bindings with optional masks
   $$("[data-field]").forEach((el) => {
     const evt = el.tagName === "SELECT" ? "change" : "input";
     el.addEventListener(evt, () => {
+      if (el.dataset.mask === "cnpj") el.value = formatCnpj(el.value);
+      else if (el.dataset.mask === "phone") el.value = formatPhone(el.value);
       state[el.dataset.field] = el.value;
+      if (el.dataset.field === "tipo_servico" || el.dataset.field === "tipo_cobranca" || el.dataset.field === "prioridade") {
+        syncQuickChips();
+      }
+      saveLocal();
+    });
+  });
+
+  // Quick-select chips (tipo_servico, tipo_cobranca, prioridade)
+  $$("[data-quick-field]").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const field = chip.dataset.quickField;
+      const val = chip.dataset.quickVal;
+      state[field] = val;
+      const inp = $(`[data-field="${field}"]`);
+      if (inp) inp.value = val;
+      syncQuickChips();
       saveLocal();
     });
   });
@@ -1103,8 +1562,8 @@ async function init() {
   $$("[data-loto]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.slam_loto_padrao = btn.dataset.loto;
+      $$("[data-loto]").forEach((b) => b.classList.toggle("active-SIM", b.dataset.loto === state.slam_loto_padrao));
       saveLocal();
-      syncFieldsToUI();
     });
   });
 
@@ -1119,8 +1578,9 @@ async function init() {
   $$("[data-oficina]").forEach((chip) => {
     chip.addEventListener("click", () => {
       state.enviar_oficina = chip.dataset.oficina;
+      const inp = $('[data-field="enviar_oficina"]');
+      if (inp) inp.value = state.enviar_oficina;
       saveLocal();
-      syncFieldsToUI();
     });
   });
 
@@ -1129,8 +1589,9 @@ async function init() {
       state.slam_respostas[q.id] = q.default;
     });
     state.slam_loto_padrao = "ingersoll";
+    $$("[data-loto]").forEach((b) => b.classList.toggle("active-SIM", b.dataset.loto === "ingersoll"));
+    renderSlamQuestions();
     saveLocal();
-    syncFieldsToUI();
     showToast("Padrão seguro aplicado no SLAM TOOL!");
   });
 
@@ -1153,7 +1614,7 @@ async function init() {
   $("#btn-add-dia").addEventListener("click", () => {
     state.horarios = state.horarios || [];
     if (state.horarios.length >= 7) return showToast("Máximo de 7 dias na planilha.");
-    state.horarios.push({ data: new Date().toISOString().slice(0, 10) });
+    state.horarios.push(emptyHorarioRow());
     saveLocal();
     renderHorarios();
   });
@@ -1214,7 +1675,7 @@ async function init() {
   });
   $("#btn-copy-text-prompt")?.addEventListener("click", async () => {
     try {
-      const merged = { ...state, ...pastePreviewState.values };
+      const merged = { ...stripBinaryFields(state), ...pastePreviewState.values };
       const res = await apiPost("/api/report-texts/prompt", {
         data: merged,
         raw_text: $("#paste-topics-input").value,
@@ -1228,7 +1689,7 @@ async function init() {
   });
   $("#btn-copy-current-texts")?.addEventListener("click", async () => {
     try {
-      const merged = { ...state, ...pastePreviewState.values };
+      const merged = { ...stripBinaryFields(state), ...pastePreviewState.values };
       const res = await apiPost("/api/report-texts/prompt", { data: merged });
       const { export_text } = await res.json();
       await navigator.clipboard.writeText(export_text);
@@ -1244,7 +1705,7 @@ async function init() {
     btn.textContent = "⏳ Organizando...";
     try {
       const key = $("#gemini-api-key")?.value?.trim() || localStorage.getItem(APIKEY_KEY) || "";
-      const merged = { ...state, ...pastePreviewState.values };
+      const merged = { ...stripBinaryFields(state), ...pastePreviewState.values };
       const res = await apiPost("/api/report-texts/organize", {
         raw_text: $("#paste-topics-input").value,
         data: merged,
@@ -1270,9 +1731,10 @@ async function init() {
       const nextVal = (pastePreviewState.values[key] || "").trim();
       if (nextVal !== (state[key] || "").trim()) applied += 1;
       state[key] = nextVal;
+      const inp = $(`[data-field="${key}"]`);
+      if (inp) inp.value = nextVal;
     });
     saveLocal();
-    syncFieldsToUI();
     $("#paste-topics-input").value = "";
     closeModal("modal-paste-topics");
     showToast(applied ? `${applied} tópico(s) aplicado(s) no relatório!` : "Textos atualizados no relatório!");
@@ -1320,16 +1782,16 @@ async function init() {
     showToast(entry.cliente_ref ? `Equipamento salvo para ${entry.cliente_ref}!` : "Equipamento salvo!");
   });
 
-  // Gemini actions
+  // Gemini actions (send lightweight payload without base64 photos/signatures)
   $("#btn-copy-prompt").addEventListener("click", async () => {
-    const res = await apiPost("/api/gemini/prompt", { data: state, user_notes: $("#gemini-notes").value });
+    const res = await apiPost("/api/gemini/prompt", { data: stripBinaryFields(state), user_notes: $("#gemini-notes").value });
     const { prompt } = await res.json();
     await navigator.clipboard.writeText(prompt);
     showToast("Copiado! Cole no app Gemini e depois cole a resposta abaixo.");
   });
 
   $("#btn-share-prompt").addEventListener("click", async () => {
-    const res = await apiPost("/api/gemini/prompt", { data: state, user_notes: $("#gemini-notes").value });
+    const res = await apiPost("/api/gemini/prompt", { data: stripBinaryFields(state), user_notes: $("#gemini-notes").value });
     const { prompt } = await res.json();
     if (navigator.share) {
       await navigator.share({ title: "Completar Relatório Técnico", text: prompt });
@@ -1342,11 +1804,12 @@ async function init() {
   $("#btn-apply-gemini-reply").addEventListener("click", async () => {
     try {
       const res = await apiPost("/api/gemini/parse", {
-        data: state,
+        data: stripBinaryFields(state),
         response_text: $("#gemini-paste-reply").value,
       });
       const out = await res.json();
-      state = out.data;
+      state = mergePatchedState(state, out.data);
+      $("#gemini-paste-reply").value = "";
       saveLocal();
       syncFieldsToUI();
       closeModal("modal-gemini");
@@ -1364,12 +1827,12 @@ async function init() {
     btn.textContent = "⏳ Consultando Gemini...";
     try {
       const res = await apiPost("/api/gemini/complete", {
-        data: state,
+        data: stripBinaryFields(state),
         api_key: key,
         user_notes: $("#gemini-notes").value,
       });
       const out = await res.json();
-      state = out.data;
+      state = mergePatchedState(state, out.data);
       saveLocal();
       syncFieldsToUI();
       closeModal("modal-gemini");
@@ -1385,15 +1848,25 @@ async function init() {
   // Drafts / Template / New
   $("#btn-save-draft").addEventListener("click", async () => {
     const title = `${state.numero_atividade || "Sem OS"} - ${state.cliente || "Sem cliente"}`;
-    await apiPost("/api/drafts", { title, data: state });
-    loadDraftsModal();
-    showToast("Rascunho salvo no servidor!");
+    try {
+      const res = await apiPost("/api/drafts", { id: currentDraftId, title, data: state });
+      const out = await res.json();
+      const updated = Boolean(currentDraftId && out.id === currentDraftId);
+      currentDraftId = out.id || currentDraftId;
+      loadDraftsModal();
+      showToast(updated ? "Rascunho atualizado no servidor!" : "Rascunho salvo no servidor!");
+    } catch (e) {
+      alert("Erro ao salvar rascunho: " + e.message);
+    }
   });
 
   $("#btn-load-sample").addEventListener("click", async () => {
     const r = await fetch("/api/template-data");
     const { data } = await r.json();
     state = data;
+    currentDraftId = null;
+    extraFotosExpanded = false;
+    normalizeFotos();
     saveLocal();
     syncFieldsToUI();
     closeModal("modal-menu");
@@ -1403,19 +1876,29 @@ async function init() {
   $("#btn-new-report").addEventListener("click", () => {
     if (!confirm("Limpar o relatório atual e começar um novo?")) return;
     state = JSON.parse(JSON.stringify(schema.empty));
+    currentDraftId = null;
     extraFotosExpanded = false;
     normalizeFotos();
-    if (savedTech?.nome_tecnico) state.nome_tecnico = savedTech.nome_tecnico;
-    if (savedTech?.assinatura_tecnico) state.assinatura_tecnico = savedTech.assinatura_tecnico;
+    const freshTech = loadSavedTech();
+    if (freshTech?.nome_tecnico) state.nome_tecnico = freshTech.nome_tecnico;
+    if (freshTech?.assinatura_tecnico) state.assinatura_tecnico = freshTech.assinatura_tecnico;
     saveLocal(true);
     syncFieldsToUI();
     closeModal("modal-menu");
     showToast("Novo relatório iniciado!");
   });
 
+  // Multi-photo upload & extra photos toggle
+  $("#btn-multi-fotos")?.addEventListener("click", () => $("#fotos-multi-input")?.click());
+  $("#fotos-multi-input")?.addEventListener("change", async (e) => {
+    const files = e.target.files;
+    if (files?.length) await handleMultiPhotoFiles(files);
+    e.target.value = "";
+  });
+
   $("#btn-toggle-extra-fotos")?.addEventListener("click", () => {
     extraFotosExpanded = !extraFotosExpanded;
-    renderFotos();
+    updateExtraPanelVisibility();
   });
 
   // Export PDF & XLSM
@@ -1433,10 +1916,12 @@ async function init() {
       const res = await apiPost("/api/export/xlsm", { data: state });
       const blob = await res.blob();
       const num = (state.numero_atividade || "Relatorio").replace(/[^A-Za-z0-9_-]+/g, "_");
+      const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
+      a.href = url;
       a.download = `Relatorio_${num}.xlsm`;
       a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
       showToast("Excel (.xlsm) baixado!");
     } catch (e) {
       alert("Erro ao gerar Excel: " + e.message);

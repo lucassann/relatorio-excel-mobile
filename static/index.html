@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#b91c1c" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -58,15 +58,50 @@
         <div class="grid-3">
           <div class="field">
             <label>Tipo de Serviço</label>
-            <input type="text" data-field="tipo_servico" placeholder="Ex: Preventiva / Corretiva" />
+            <input type="text" data-field="tipo_servico" list="dl-tipo-servico" placeholder="Ex: Preventiva / Corretiva" />
+            <div class="chips chips-tight">
+              <button type="button" class="chip chip-sm" data-quick-field="tipo_servico" data-quick-val="Manutenção Preventiva">Preventiva</button>
+              <button type="button" class="chip chip-sm" data-quick-field="tipo_servico" data-quick-val="Manutenção Corretiva">Corretiva</button>
+              <button type="button" class="chip chip-sm" data-quick-field="tipo_servico" data-quick-val="Inspeção Técnica">Inspeção</button>
+            </div>
+            <datalist id="dl-tipo-servico">
+              <option value="Manutenção Preventiva"></option>
+              <option value="Manutenção Corretiva"></option>
+              <option value="Start-up"></option>
+              <option value="Inspeção Técnica"></option>
+              <option value="Garantia"></option>
+              <option value="Avaliação / Orçamento"></option>
+            </datalist>
           </div>
           <div class="field">
             <label>Tipo de Cobrança</label>
-            <input type="text" data-field="tipo_cobranca" placeholder="Ex: Contrato / Faturado" />
+            <input type="text" data-field="tipo_cobranca" list="dl-tipo-cobranca" placeholder="Ex: Contrato / Faturado" />
+            <div class="chips chips-tight">
+              <button type="button" class="chip chip-sm" data-quick-field="tipo_cobranca" data-quick-val="Contrato">Contrato</button>
+              <button type="button" class="chip chip-sm" data-quick-field="tipo_cobranca" data-quick-val="Faturado">Faturado</button>
+              <button type="button" class="chip chip-sm" data-quick-field="tipo_cobranca" data-quick-val="Garantia">Garantia</button>
+            </div>
+            <datalist id="dl-tipo-cobranca">
+              <option value="Contrato"></option>
+              <option value="Faturado"></option>
+              <option value="Garantia"></option>
+              <option value="Cortesia"></option>
+            </datalist>
           </div>
           <div class="field">
             <label>Prioridade</label>
-            <input type="text" data-field="prioridade" placeholder="Ex: Normal / Urgente" />
+            <input type="text" data-field="prioridade" list="dl-prioridade" placeholder="Ex: Normal / Urgente" />
+            <div class="chips chips-tight">
+              <button type="button" class="chip chip-sm" data-quick-field="prioridade" data-quick-val="Normal">Normal</button>
+              <button type="button" class="chip chip-sm" data-quick-field="prioridade" data-quick-val="Alta">Alta</button>
+              <button type="button" class="chip chip-sm" data-quick-field="prioridade" data-quick-val="Urgente">Urgente</button>
+            </div>
+            <datalist id="dl-prioridade">
+              <option value="Baixa"></option>
+              <option value="Normal"></option>
+              <option value="Alta"></option>
+              <option value="Urgente"></option>
+            </datalist>
           </div>
         </div>
       </div>
@@ -100,11 +135,11 @@
         <div class="grid-2">
           <div class="field">
             <label>Tel. Comercial</label>
-            <input type="tel" data-field="tel_comercial" placeholder="(11) 0000-0000" />
+            <input type="tel" data-field="tel_comercial" data-mask="phone" inputmode="tel" maxlength="15" placeholder="(11) 0000-0000" />
           </div>
           <div class="field">
             <label>Tel. Celular</label>
-            <input type="tel" data-field="tel_celular" placeholder="(11) 90000-0000" />
+            <input type="tel" data-field="tel_celular" data-mask="phone" inputmode="tel" maxlength="15" placeholder="(11) 90000-0000" />
           </div>
         </div>
         <div class="field">
@@ -113,7 +148,7 @@
         </div>
         <div class="field">
           <label>CNPJ</label>
-          <input type="text" data-field="cnpj" placeholder="00.000.000/0001-00" />
+          <input type="text" data-field="cnpj" data-mask="cnpj" inputmode="numeric" maxlength="18" placeholder="00.000.000/0001-00" />
         </div>
       </div>
 
@@ -160,7 +195,7 @@
           </div>
           <div class="field">
             <label>Pressão</label>
-            <input type="text" data-field="pressao" placeholder="Ex: 7.5" />
+            <input type="text" data-field="pressao" inputmode="decimal" placeholder="Ex: 7.5" />
           </div>
           <div class="field">
             <label>Potência</label>
@@ -170,15 +205,15 @@
         <div class="grid-3">
           <div class="field">
             <label>Hrs Totais</label>
-            <input type="text" data-field="hrs_totais" placeholder="Ex: 9023" />
+            <input type="text" data-field="hrs_totais" inputmode="decimal" placeholder="Ex: 9023" />
           </div>
           <div class="field">
             <label>Hrs / Ano</label>
-            <input type="text" data-field="hrs_ano" placeholder="Ex: 4000" />
+            <input type="text" data-field="hrs_ano" inputmode="decimal" placeholder="Ex: 4000" />
           </div>
           <div class="field">
             <label>Hrs Carga</label>
-            <input type="text" data-field="hrs_carga" placeholder="Ex: 6500" />
+            <input type="text" data-field="hrs_carga" inputmode="decimal" placeholder="Ex: 6500" />
           </div>
         </div>
       </div>
@@ -264,6 +299,20 @@
 
     <!-- TAB 4: HORÁRIOS, KM E DESPESAS -->
     <section class="panel" id="tab-horas">
+      <div class="card summary-card" id="horas-resumo-card">
+        <div class="card-title" style="margin-bottom:8px;">
+          <span>Resumo Automático</span>
+          <span class="pill-mini" id="resumo-dias-pill">1 dia</span>
+        </div>
+        <div class="summary-grid">
+          <div class="summary-stat"><span>KM Total</span><strong id="sum-km">0 km</strong></div>
+          <div class="summary-stat"><span>Deslocamento</span><strong id="sum-desloc">0,00 h</strong></div>
+          <div class="summary-stat"><span>Execução</span><strong id="sum-exec">0,00 h</strong></div>
+          <div class="summary-stat"><span>Total Despesas</span><strong id="sum-desp">R$ 0,00</strong></div>
+        </div>
+        <div class="summary-sub" id="sum-breakdown">Desloc. Normal: 0h • Extra: 0h | Exec. Normal: 0h • Extra: 0h | Ad. Not.: 0h</div>
+      </div>
+
       <div class="card">
         <div class="card-title">
           <span>Horários & Quilometragem (até 7 dias)</span>
@@ -324,8 +373,15 @@
       </div>
 
       <div class="card">
-        <h3 class="card-title">Relatório Fotográfico (até 12 fotos)</h3>
+        <div class="card-title">
+          <span>Relatório Fotográfico (até 12 fotos)</span>
+          <span class="pill-mini" id="fotos-count-pill">0 / 12</span>
+        </div>
         <p class="hint">Fotos 1 a 6 vão na Página 1. Se preencher fotos 7 a 12, uma Página 2 é adicionada automaticamente no PDF.</p>
+        <input type="file" accept="image/*" multiple style="display:none;" id="fotos-multi-input" />
+        <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm btn-accent" id="btn-multi-fotos" style="flex:1;">🖼️ Selecionar várias fotos</button>
+        </div>
         <div class="photo-grid" id="fotos-grid"></div>
         <div id="fotos-extra-wrap" style="margin-top:12px;">
           <button type="button" class="btn btn-sm btn-outline" id="btn-toggle-extra-fotos" style="width:100%;">➕ Adicionar fotos extras (Página 2: Fotos 7 a 12)</button>
@@ -372,6 +428,7 @@
 
       <div class="card">
         <h3 class="card-title">O que falta preencher + Gemini</h3>
+        <p class="hint" style="margin-top:-4px;">Toque em qualquer item pendente para ir direto ao campo.</p>
         <ul class="missing-list" id="missing-list-preview"></ul>
         <div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;">
           <button type="button" class="btn btn-accent" style="flex:1;" id="btn-open-gemini-2">✨ Enviar pro Gemini completar o que falta</button>
@@ -387,7 +444,10 @@
           <button type="button" class="btn btn-outline" id="btn-baixar-xlsm">📊 Baixar Excel Preenchido (.xlsm)</button>
         </div>
         <div id="pdf-result-box" style="margin-top:12px;display:none;">
-          <a id="pdf-download-link" class="btn btn-outline" style="width:100%;margin-bottom:8px;" download>⬇️ Baixar PDF gerado</a>
+          <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
+            <a id="pdf-open-link" class="btn btn-accent" style="flex:1;" target="_blank" rel="noopener">👁️ Abrir PDF</a>
+            <a id="pdf-download-link" class="btn btn-outline" style="flex:1;" download>⬇️ Baixar PDF</a>
+          </div>
           <iframe id="pdf-preview-frame" style="width:100%;height:420px;border:1px solid #cbd5e1;border-radius:10px;"></iframe>
         </div>
       </div>
