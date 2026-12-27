@@ -6,6 +6,7 @@ import base64
 import copy
 import datetime
 import io
+import logging
 import os
 import re
 import shutil
@@ -17,6 +18,8 @@ from typing import Any
 
 from lxml import etree
 from PIL import Image, ImageOps
+
+logger = logging.getLogger(__name__)
 
 MAIN_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -248,6 +251,16 @@ def _hhmm_to_excel_time(hhmm: Any) -> float | None:
     if not (0 <= h <= 24 and 0 <= mn < 60):
         return None
     return (h * 60 + mn) / (24.0 * 60.0)
+
+
+def _elapsed_hours(start_t: float | None, end_t: float | None) -> float:
+    """Return elapsed hours between two Excel day fractions, handling overnight shifts."""
+    if start_t is None or end_t is None:
+        return 0.0
+    diff = (end_t - start_t) * 24.0
+    if diff < 0:
+        diff += 24.0
+    return diff
 
 
 def _to_number(val: Any) -> float | int | None:
@@ -588,7 +601,8 @@ def _decode_image_data(data_url: str, max_w: int = 1800, max_h: int = 1800, as_p
         buf = io.BytesIO()
         img.save(buf, format="JPEG", quality=93, subsampling=0, optimize=True)
         return buf.getvalue(), "jpg", img.width, img.height
-    except Exception:
+    except Exception as exc:
+        logger.warning("Falha ao decodificar imagem base64: %s", exc)
         return None
 
 
@@ -1157,16 +1171,16 @@ def build_filled_xlsm(
             _set_cell_number(sd2, f"{col}{r}", val)
 
         day_km = (km_i or 0) + (km_v or 0)
-        day_d_extra = ((iec - ies) * 24 if (iec is not None and ies is not None) else 0) + ((vec - ves) * 24 if (vec is not None and ves is not None) else 0)
-        day_d_norm = ((inc - ins) * 24 if (inc is not None and ins is not None) else 0) + ((vnc - vns) * 24 if (vnc is not None and vns is not None) else 0)
-        day_e_extra = (eet - eei) * 24 if (eet is not None and eei is not None) else 0
-        day_e_norm = (ent - eni) * 24 if (ent is not None and eni is not None) else 0
+        day_d_extra = _elapsed_hours(ies, iec) + _elapsed_hours(ves, vec)
+        day_d_norm = _elapsed_hours(ins, inc) + _elapsed_hours(vns, vnc)
+        day_e_extra = _elapsed_hours(eei, eet)
+        day_e_norm = _elapsed_hours(eni, ent)
 
         sum_km += day_km
-        sum_d_extra += max(0.0, day_d_extra)
-        sum_d_norm += max(0.0, day_d_norm)
-        sum_e_extra += max(0.0, day_e_extra)
-        sum_e_norm += max(0.0, day_e_norm)
+        sum_d_extra += day_d_extra
+        sum_d_norm += day_d_norm
+        sum_e_extra += day_e_extra
+        sum_e_norm += day_e_norm
         sum_ad += adn or 0
 
         _set_cell_number(sd2, f"C{107 + idx}", round(day_km, 2), keep_formula=(idx <= 1))
@@ -1271,7 +1285,6 @@ def build_filled_xlsm(
     _set_cell_text(sd3, "AG3", num_atv, keep_formula=True)
     _set_cell_number(sd3, "X4", date_serial, keep_formula=True)
     _set_cell_number(sd3, "AG7", date_serial, keep_formula=True)
-    _set_cell_number(sd3, "A80", date_serial)
     _set_cell_text(sd3, "E5", cliente, keep_formula=True)
     _set_cell_text(sd3, "V5", contato, keep_formula=True)
     _set_cell_text(sd3, "AG5", depto, keep_formula=True)

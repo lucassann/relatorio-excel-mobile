@@ -102,7 +102,7 @@ def strip_binary_fields(data: dict[str, Any]) -> dict[str, Any]:
     clean.pop("assinatura_tecnico", None)
     if "fotos" in clean:
         clean["fotos"] = [
-            {"slot": i + 1, "tem_foto": bool(f.get("image_data")), "legenda": f.get("legenda", "")}
+            {"slot": i + 1, "tem_foto": bool(f.get("image_data") or f.get("tem_foto")), "legenda": f.get("legenda", "")}
             for i, f in enumerate(clean.get("fotos") or [])
         ]
     return clean
